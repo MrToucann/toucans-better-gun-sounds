@@ -59,6 +59,72 @@ fn cubic(clip: &[f32], pos: f32) -> f32 {
             + t * (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3 + t * (3.0 * (p1 - p2) + p3 - p0)))
 }
 
+/// Plays `buf` at `rate` (below 1 is longer and lower); untouched at 1.
+pub(crate) fn stretch(buf: Vec<f32>, rate: f32) -> Vec<f32> {
+    if (rate - 1.0).abs() <= 1e-3 {
+        return buf;
+    }
+    (0..(buf.len() as f32 / rate) as usize).map(|i| cubic(&buf, i as f32 * rate)).collect()
+}
+
+/// `(onset s, gap to the second click s, unlock Hz, return Hz, level)`.
+fn action_of(class: WeaponClass) -> (f32, f32, f32, f32, f32) {
+    match class {
+        WeaponClass::Pistol => (0.022, 0.013, 3_900.0, 2_700.0, 0.22),
+        WeaponClass::Revolver => (0.030, 0.010, 3_300.0, 2_300.0, 0.14),
+        WeaponClass::Smg => (0.019, 0.011, 4_200.0, 3_000.0, 0.09),
+        WeaponClass::Shotgun => (0.032, 0.016, 2_100.0, 1_500.0, 0.28),
+        WeaponClass::Rifle => (0.021, 0.012, 3_400.0, 2_300.0, 0.10),
+        WeaponClass::Sniper => (0.034, 0.018, 2_800.0, 1_900.0, 0.28),
+        WeaponClass::Lmg => (0.020, 0.012, 2_600.0, 1_800.0, 0.08),
+    }
+}
+
+/// Mixes the bolt or slide cycle behind the blast, recorded if the pack has one.
+pub(crate) fn add_action(
+    out: &mut Vec<f32>,
+    recorded: Option<&[f32]>,
+    class: WeaponClass,
+    suppressed: bool,
+    amount: f32,
+    time_scale: f32,
+) {
+    let (onset, gap, unlock, ret, level) = action_of(class);
+    let start = (onset / time_scale * FS) as usize;
+    // Without a blast to mask it, the action is the more tactile.
+    let gain = amount * if suppressed { 1.6 } else { 1.0 };
+    let clip = match recorded {
+        Some(clip) => stretch(clip.to_vec(), time_scale).into_iter().map(|x| x * gain).collect(),
+        None => stretch(click_clack(gap, unlock, ret), time_scale)
+            .into_iter()
+            .map(|x| x * gain * level)
+            .collect::<Vec<f32>>(),
+    };
+    if out.len() < start + clip.len() {
+        out.resize(start + clip.len(), 0.0);
+    }
+    out[start..].iter_mut().zip(&clip).for_each(|(o, x)| *o += x);
+}
+
+/// Two ringing metallic taps. Its own noise seed leaves the engine's jitter sequence alone.
+fn click_clack(gap: f32, unlock: f32, ret: f32) -> Vec<f32> {
+    let mut rng = Rng(0x51DE_B017);
+    let mut out = vec![0.0_f32; ((gap + 0.02) * FS) as usize];
+    for (at, hz, level) in [(0.0, unlock, 0.7), (gap, ret, 1.0)] {
+        let (mut lo, mut floor) = (Lp2::default(), Lp2::default());
+        let (a_hi, a_lo) = (lp_a(hz * 1.6), lp_a(hz * 0.6));
+        for (i, x) in out.iter_mut().skip((at * FS) as usize).enumerate() {
+            let t = i as f32 / FS;
+            let w = std::f32::consts::TAU * hz * t;
+            let low = lo.run(rng.noise(), a_hi);
+            let band = low - floor.run(low, a_lo);
+            let ring = 0.5 * w.sin() + 0.3 * (w * 1.73).sin();
+            *x += (ring + 1.5 * band) * (-t / 0.0028).exp() * (t / 0.0003).min(1.0) * level;
+        }
+    }
+    out
+}
+
 /// Grows `out` to `seconds` and returns that prefix.
 fn span(out: &mut Vec<f32>, seconds: f32) -> &mut [f32] {
     let n = (seconds * FS) as usize;

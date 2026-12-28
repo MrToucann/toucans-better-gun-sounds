@@ -126,6 +126,29 @@ pub struct Pack {
     /// Shared with the voices that stream it.
     pub tail: Arc<[[f32; 2]]>,
     pub tail_is_fallback: bool,
+    /// Recorded bolt or slide cycle, 48 kHz mono; synthesized when absent.
+    pub mech: Option<Vec<f32>>,
+}
+
+/// `<pack>_mech`, then `mech_<class>`, then any other non-class `mech_*`. Unusable files are
+/// skipped.
+fn load_mech(dir: &Path, pack: &str, levels: &HashMap<String, f32>) -> Option<Vec<f32>> {
+    let class = pack.split('_').next().unwrap_or(pack);
+    let mut generic: Vec<String> = fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| e.file_name().into_string().ok())
+        .filter_map(|n| n.strip_suffix(".wav").map(str::to_owned))
+        .filter(|n| n.strip_prefix("mech_").is_some_and(|s| WeaponClass::parse(s).is_none()))
+        .collect();
+    generic.sort();
+    [format!("{pack}_mech"), format!("mech_{class}")]
+        .into_iter()
+        .chain(generic)
+        .filter_map(|name| load_clip(dir, &name, levels).ok())
+        .find(|wav| wav.rate == RATE && wav.channels == 1)
+        .map(|wav| wav.samples)
 }
 
 pub struct AssetBank {
@@ -239,7 +262,9 @@ impl AssetBank {
                 _ => (load_tail(&dir, pack, &levels)?, false),
             };
             normalize_tail(pack, &mut tail);
-            packs.insert(pack.to_string(), Arc::new(Pack { shots, tail: tail.into(), tail_is_fallback }));
+            let mech = load_mech(&dir, pack, &levels);
+            let loaded = Pack { shots, tail: tail.into(), tail_is_fallback, mech };
+            packs.insert(pack.to_string(), Arc::new(loaded));
         }
         // As in BGS, `sniper_A` plays `sniper_B`'s tail.
         let shared = packs.get("sniper_B").map(|p| p.tail.clone()).filter(|t| !t.is_empty());

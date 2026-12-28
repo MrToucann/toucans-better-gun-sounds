@@ -57,6 +57,10 @@ params! {
     Warmth => "warmth", 0.0, 0.0, 1.0;
     // Master bus order: 0 = OG BGS (faithful), 1 = enhanced.
     AcousticProfile => "acoustic_profile", 0.0, 0.0, 1.0;
+    MixDucking => "mix_ducking", 0.7, 0.0, 1.5;
+    VehicleAcoustics => "vehicle_acoustics", 1.0, 0.0, 1.0;
+    MechanicalAction => "mechanical_action", 0.8, 0.0, 2.0;
+    SlowMoPitch => "slow_mo_pitch", 1.0, 0.0, 1.0;
 }
 
 fn spec(name: &str) -> Option<&'static (Param, &'static str, f32, f32, f32)> {

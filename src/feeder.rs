@@ -3,7 +3,7 @@
 
 use std::io;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
@@ -14,6 +14,7 @@ use crate::acoustics::EnvironmentProfile;
 use crate::assets::Pack;
 use crate::config::BgsConfig;
 use crate::dsp::{BulletEvent, DspEngine, Listener, ShotEvent};
+use crate::ducking;
 
 pub const CHUNK_FRAMES: usize = 256;
 pub const TARGET_FRAMES: usize = 1_152;
@@ -114,6 +115,23 @@ fn step(
     voices.store(engine.voice_count(), Ordering::Release);
 }
 
+/// Restores unity gain however the audio thread ends.
+struct Unduck(Option<&'static AtomicU32>);
+
+impl Unduck {
+    fn publish(&self, gain: f32) {
+        if let Some(to) = self.0 {
+            ducking::publish(to, gain);
+        }
+    }
+}
+
+impl Drop for Unduck {
+    fn drop(&mut self) {
+        self.publish(1.0);
+    }
+}
+
 pub struct Feeder {
     stop: Arc<AtomicBool>,
     voices: Arc<AtomicUsize>,
@@ -124,7 +142,8 @@ pub struct Feeder {
 
 impl Feeder {
     pub fn spawn(audio: Audio, stream: u32, engine: DspEngine) -> io::Result<Self> {
-        Self::start(
+        Self::start_ducking(
+            Some(&ducking::DUCK_GAIN_BITS),
             stream,
             engine,
             move || audio.stream_queued(stream),
@@ -136,7 +155,20 @@ impl Feeder {
     }
 
     /// `spawn` with the stream operations supplied by the caller.
+    #[cfg(test)]
     pub(crate) fn start(
+        stream: u32,
+        engine: DspEngine,
+        queued: impl Fn() -> usize + Send + 'static,
+        write: impl FnMut(&[f32]) -> usize + Send + 'static,
+        flush: impl FnMut() + Send + 'static,
+    ) -> io::Result<Self> {
+        Self::start_ducking(None, stream, engine, queued, write, flush)
+    }
+
+    /// `start` that also publishes the mixer's ducking gain.
+    pub(crate) fn start_ducking(
+        duck: Option<&'static AtomicU32>,
         stream: u32,
         mut engine: DspEngine,
         queued: impl Fn() -> usize + Send + 'static,
@@ -149,8 +181,10 @@ impl Feeder {
         let (flag, count) = (Arc::clone(&stop), Arc::clone(&voices));
         let thread = thread::Builder::new().name("bgs-audio".into()).spawn(move || {
             let mut residual = Residual::default();
+            let duck = Unduck(duck);
             while !flag.load(Ordering::Acquire) {
                 step(&mut engine, &inbox, &count, &mut residual, &queued, &mut write, &mut flush);
+                duck.publish(if engine.is_active() { engine.duck_gain() } else { 1.0 });
                 thread::sleep(Duration::from_millis(3));
             }
         })?;

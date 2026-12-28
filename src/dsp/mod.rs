@@ -1,8 +1,8 @@
 //! 48 kHz stereo mixer. Each event is shaped once into a buffer and scheduled at a sample-exact
 //! start time; the reverb bus and master section run per block.
 
-mod filters;
-mod shape;
+pub(crate) mod filters;
+pub(crate) mod shape;
 pub(crate) mod space;
 mod stream;
 
@@ -13,7 +13,8 @@ use crate::acoustics::{self, EnvironmentProfile, Vec3};
 use crate::assets::Pack;
 use crate::config::{BgsConfig, Param};
 use crate::weapons::{self, WeaponClass};
-use filters::{FS, Rng, db, high_shelf, lowpass, lowpass_many, smoothstep};
+use crate::ducking::DuckEnvelope;
+use filters::{FS, Rng, db, high_shelf, lowpass, lowpass_many, peaking, smoothstep};
 use space::{Hrtf, IrKey};
 use stream::{Rumble, Source, Tail};
 
@@ -61,13 +62,51 @@ impl Listener {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug)]
 pub struct ShotEvent {
     pub weapon_hash: u32,
     pub shooter: Vec3,
     pub mine: bool,
     pub suppressed: bool,
     pub underwater: bool,
+    /// Script time scale when fired; below 1 stretches and pitches the shot down.
+    pub time_scale: f32,
+    /// How closed the listener's vehicle cabin is, 0 (open air) to 1.
+    pub cabin_seal: f32,
+}
+
+impl Default for ShotEvent {
+    fn default() -> Self {
+        Self {
+            weapon_hash: 0,
+            shooter: Vec3::default(),
+            mine: false,
+            suppressed: false,
+            underwater: false,
+            time_scale: 1.0,
+            cabin_seal: 0.0,
+        }
+    }
+}
+
+pub fn sanitize_time_scale(x: f32) -> f32 {
+    if x.is_finite() && x > 0.0 { x.clamp(0.25, 1.0) } else { 1.0 }
+}
+
+/// Exterior shots heard through a fully sealed cabin.
+const CABIN_CUTOFF_HZ: f32 = 1_800.0;
+const CABIN_LOSS_DB: f32 = -8.0;
+
+/// The player's own shot inside the cabin: pressure boom and a short boxy slap.
+fn cabin_boom(buf: &mut [f32], seal: f32) {
+    peaking(buf, 185.0, 1.3, 9.0 * seal);
+    let mut slap = buf.to_vec();
+    lowpass(&mut slap, 2_600.0);
+    for (delay, gain) in [(250, 0.42), (590, 0.28)] {
+        for (x, s) in buf.iter_mut().skip(delay).zip(&slap) {
+            *x += s * gain * seal;
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -121,6 +160,8 @@ pub struct DspEngine {
     width: f32,
     /// Master order: `false` is BGS's, `true` puts the volume ahead of a single clipper.
     enhanced: bool,
+    duck: DuckEnvelope,
+    duck_gain: f32,
 }
 
 impl Default for DspEngine {
@@ -141,6 +182,8 @@ impl Default for DspEngine {
             sounding: false,
             width: 1.0,
             enhanced: false,
+            duck: DuckEnvelope::default(),
+            duck_gain: 1.0,
         }
     }
 }
@@ -163,6 +206,13 @@ impl DspEngine {
         self.limiter = 1.0;
         self.sounding = false;
         self.volume_now = self.volume;
+        self.duck.clear();
+        self.duck_gain = 1.0;
+    }
+
+    /// Ducking gain for the title's mix as of the last rendered block.
+    pub fn duck_gain(&self) -> f32 {
+        self.duck_gain
     }
 
     pub fn set_master(&mut self, cfg: &BgsConfig) {
@@ -174,6 +224,10 @@ impl DspEngine {
         self.bass.iter_mut().for_each(|b| b.set_gain(cfg.get(Param::BassDb)));
         self.width = cfg.get(Param::StereoWidth);
         self.enhanced = cfg.flag(Param::AcousticProfile);
+        if cfg.get(Param::MixDucking) <= 0.0 {
+            self.duck.clear();
+            self.duck_gain = 1.0;
+        }
     }
 
     /// False when the voice was not scheduled.
@@ -225,7 +279,9 @@ impl DspEngine {
             body: p(Param::SuppressedBody),
             warmth: p(Param::Warmth),
         };
-        shape::dry_shot(clip, class, &settings, &mut self.rng)
+        let out = shape::dry_shot(clip, class, &settings, &mut self.rng);
+        // Stretching the finished shot scales clip, thump and noise layers alike.
+        shape::stretch(out, sanitize_time_scale(shot.time_scale))
     }
 
     /// Schedules muzzle blast, reflections, reverb, tail and distant rumble for one shot.
@@ -260,24 +316,61 @@ impl DspEngine {
             acoustics::OPEN_CUTOFF_HZ
         };
         let air = acoustics::air_absorption_cutoff_hz(dist, p(Param::MuffleDistance));
-        let cutoff = acoustics::combined_cutoff_hz(air, wall_hz, shot.underwater);
-        let delay = acoustics::delay_samples_at(dist, p(Param::SpeedOfSound), 48_000);
+        let mut cutoff = acoustics::combined_cutoff_hz(air, wall_hz, shot.underwater);
+        let seal = if cfg.flag(Param::VehicleAcoustics) && shot.cabin_seal > 0.1 {
+            shot.cabin_seal.min(1.0)
+        } else {
+            0.0
+        };
+        let mut cabin_gain = 1.0;
+        if seal > 0.0 && !shot.mine {
+            // Geometric interpolation: even steps in pitch as glass breaks.
+            cutoff *= (cutoff.min(CABIN_CUTOFF_HZ) / cutoff).powf(seal);
+            cabin_gain = db(CABIN_LOSS_DB * seal);
+        }
+        let time_scale = sanitize_time_scale(shot.time_scale);
+        // The player's own muzzle is centred and instant: the third-person camera sits over the
+        // right shoulder, so its offset would otherwise pan and lag every shot.
+        let (delay, (lateral, behind), head) = if shot.mine {
+            (0, (0.0, 0.0), Hrtf::new(0.0, 0.0, 0.0))
+        } else {
+            (
+                acoustics::delay_samples_at(dist, p(Param::SpeedOfSound), 48_000),
+                listener.bearing(shot.shooter),
+                listener.head(shot.shooter),
+            )
+        };
         // Half the sphere looks at the ground, so a flat open field scores 0.5.
         let sky = (2.0 * env.openness).min(1.0);
-        let (lateral, behind) = listener.bearing(shot.shooter);
 
         let variant =
             self.round_robin.wrapping_add(self.rng.next() % 2) as usize % pack.shots.len();
         self.round_robin = self.round_robin.wrapping_add(1);
         let mut direct = self.shape(&pack.shots[variant], cfg, class, shot);
+        let action = p(Param::MechanicalAction) * (p(Param::Shot) / 2.0).min(1.5);
+        if action > 0.0 {
+            let recorded = pack.mech.as_deref();
+            shape::add_action(&mut direct, recorded, class, shot.suppressed, action, time_scale);
+        }
         // Room for the filters to ring out.
         direct.resize(direct.len() + 960, 0.0);
         lowpass(&mut direct, cutoff);
         // Reflections and reverb are fed from `direct`, so they inherit this.
         let voice_scale = if shot.suppressed { p(Param::SuppressedVolume) } else { 1.0 };
-        let level = gain * wall_gain * voice_scale;
+        let level = gain * wall_gain * voice_scale * cabin_gain;
         direct.iter_mut().for_each(|x| *x *= level);
-        self.push(delay, listener.head(shot.shooter).render(&direct), BLAST);
+        if seal > 0.0 && shot.mine {
+            cabin_boom(&mut direct, seal);
+        }
+        // Loud and close: full within 4 m, gone by 30 m.
+        let proximity = if shot.mine { 1.0 } else { (1.0 - (dist - 4.0) / 26.0).clamp(0.0, 1.0) };
+        let loudness = proximity
+            * wall_gain.min(1.0)
+            * cabin_gain
+            * if shot.suppressed { 0.35 } else { 1.0 };
+        let at = self.clock.saturating_add(delay as u64);
+        self.duck.hit(at, loudness, env.indoor, cfg.get(Param::MixDucking));
+        self.push(delay, head.render(&direct), BLAST);
 
         self.reflect(cfg, shot, listener, env, &direct, dist, delay);
 
@@ -299,7 +392,8 @@ impl DspEngine {
             * gain.powf(0.65)
             * wall_gain
             * (0.45 + 0.55 * sky)
-            * voice_scale;
+            * voice_scale
+            * cabin_gain;
         if base_tail_gain > 1e-5 {
             // Echoes travel further than the direct sound, so they are muffled more.
             let far_cutoff = (cutoff / (1.0 + 0.3 * p(Param::MuffleEchoes))).max(120.0);
@@ -375,7 +469,12 @@ impl DspEngine {
             lowpass(&mut x, cutoff);
             let wet = scatter(&x, 1, 6, 99);
             let at = delay.saturating_add(acoustics::delay_samples_at(extra, speed, 48_000));
-            self.push(at, listener.head(shot.shooter).render(&wet), ECHO);
+            let head = if shot.mine {
+                Hrtf::new(0.0, 0.0, 0.0)
+            } else {
+                listener.head(shot.shooter)
+            };
+            self.push(at, head.render(&wet), ECHO);
         }
     }
 
@@ -427,7 +526,8 @@ impl DspEngine {
         let p = |param| cfg.value_for(param, class, shot.weapon_hash);
         let pan = [1.0 - 0.3 * lateral.max(0.0), 1.0 + 0.3 * lateral.min(0.0)];
         // Filtered while it plays: a tail is over two seconds of stereo.
-        let tail = Tail::new(&pack.tail, base_tail_gain, echo_cutoff, pan);
+        let rate = sanitize_time_scale(shot.time_scale);
+        let tail = Tail::new(&pack.tail, base_tail_gain, echo_cutoff, pan, rate);
 
         let distant = 0.10
             * p(Param::Distant)
@@ -588,6 +688,7 @@ impl DspEngine {
             *frame = if self.enhanced { self.master_enhanced(*frame) } else { self.master_og(*frame) };
         }
         self.clock = end;
+        self.duck_gain = self.duck.gain_at(end);
         if !self.is_active() {
             self.sounding = false;
         }

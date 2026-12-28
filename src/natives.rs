@@ -23,7 +23,120 @@ const START_LOS_PROBE: u64 = 0xC22B_06F1_8116_0A27;
 const START_SYNC_LOS_PROBE: u64 = 0x5CE1_AA79_C886_F927;
 const GET_SHAPE_TEST_RESULT_MATERIAL: u64 = 0xCB8B_C037_6085_ADD5;
 
-pub const ALL: [(&str, u64); 15] = [
+const GET_SCRIPT_TIME_SCALE: u64 = 0xAC6F_A543_38A2_1472;
+const GET_ENTITY_MODEL: u64 = 0x6DEF_2C9A_2589_560C;
+const DOES_VEHICLE_HAVE_ROOF: u64 = 0x1D78_6AA9_6BCE_2FAF;
+const IS_VEHICLE_A_CONVERTIBLE: u64 = 0x4393_C2F1_8484_220C;
+const GET_CONVERTIBLE_ROOF_STATE: u64 = 0xB0FD_0B99_6326_BA85;
+const IS_THIS_MODEL_A_BIKE: u64 = 0xDEDA_3388_8CCE_42E0;
+const IS_THIS_MODEL_A_BOAT: u64 = 0xA48B_C4EA_8663_0383;
+const IS_THIS_MODEL_A_BICYCLE: u64 = 0xD7CA_5AE9_D45F_5198;
+const IS_THIS_MODEL_A_QUADBIKE: u64 = 0xEAFC_EB0E_8164_EABF;
+const IS_VEHICLE_WINDOW_INTACT: u64 = 0xC1FA_4ED3_F186_EF59;
+const GET_VEHICLE_DOOR_ANGLE_RATIO: u64 = 0x098A_5D55_219F_EBD4;
+
+const CABIN_POLL_S: f64 = 0.25;
+
+/// How closed a cabin is: 0 in open air, 1 with roof, glass and doors all shut.
+pub fn compute_cabin_seal(
+    in_vehicle: bool,
+    has_roof: bool,
+    is_open_model: bool,
+    is_convertible: bool,
+    roof_state: i32,
+    windows_intact: [bool; 4],
+    door_angles: [f32; 4],
+) -> f32 {
+    if !in_vehicle || !has_roof || is_open_model || (is_convertible && roof_state == 2) {
+        return 0.0;
+    }
+    let roof = if is_convertible && matches!(roof_state, 1 | 3) { 0.4 } else { 1.0 };
+    let broken = windows_intact.iter().filter(|&&w| !w).count() as f32;
+    // A door counts fully from half open.
+    let open: f32 = door_angles
+        .iter()
+        .filter(|a| a.is_finite())
+        .map(|a| (a * 2.0).clamp(0.0, 1.0))
+        .sum();
+    (roof * (1.0 - 0.18 * broken - 0.3 * open)).clamp(0.0, 1.0)
+}
+
+fn flag(natives: Natives, hash: u64, args: &[u64]) -> bool {
+    call::<1>(natives, hash, args).is_some_and(|r| r[0] & 0xFF != 0)
+}
+
+fn cabin_seal_of(natives: Natives, ped: [u64; 2]) -> f32 {
+    let Some(veh) = call::<2>(natives, GET_VEHICLE_PED_IS_USING, &ped).filter(|v| *v != [0, 0])
+    else {
+        return 0.0;
+    };
+    let model = call::<1>(natives, GET_ENTITY_MODEL, &veh).map_or(0, |r| r[0] as u32);
+    let open = [
+        IS_THIS_MODEL_A_BIKE,
+        IS_THIS_MODEL_A_BOAT,
+        IS_THIS_MODEL_A_BICYCLE,
+        IS_THIS_MODEL_A_QUADBIKE,
+    ]
+    .into_iter()
+    .any(|hash| flag(natives, hash, &[u64::from(model)]));
+    let args = |i: u64| [veh[0], veh[1], i];
+    let convertible = flag(natives, IS_VEHICLE_A_CONVERTIBLE, &args(0));
+    let roof_state = if convertible {
+        call::<1>(natives, GET_CONVERTIBLE_ROOF_STATE, &veh).map_or(0, |r| r[0] as u32 as i32)
+    } else {
+        0
+    };
+    // A missing native reads as intact and shut.
+    let windows = [0, 1, 2, 3].map(|i| {
+        call::<1>(natives, IS_VEHICLE_WINDOW_INTACT, &args(i)).is_none_or(|r| r[0] & 0xFF != 0)
+    });
+    let doors = [0, 1, 2, 3].map(|i| {
+        call::<1>(natives, GET_VEHICLE_DOOR_ANGLE_RATIO, &args(i))
+            .map_or(0.0, |r| f32::from_bits(r[0] as u32))
+    });
+    let has_roof = flag(natives, DOES_VEHICLE_HAVE_ROOF, &veh);
+    compute_cabin_seal(true, has_roof, open, convertible, roof_state, windows, doors)
+}
+
+/// The player's cabin state, polled at 4 Hz and eased between polls.
+#[derive(Default)]
+pub struct CabinPoll {
+    next_s: f64,
+    target: f32,
+    seal: f32,
+}
+
+impl CabinPoll {
+    pub fn update(&mut self, natives: Natives, ped: [u64; 2], enabled: bool, now: f64, dt: f64) {
+        if !enabled {
+            *self = Self::default();
+            return;
+        }
+        if now >= self.next_s {
+            self.next_s = now + CABIN_POLL_S;
+            self.target = cabin_seal_of(natives, ped);
+        }
+        let k = 1.0 - (-dt.max(0.0) / 0.06).exp();
+        self.seal += (self.target - self.seal) * k as f32;
+    }
+
+    pub fn seal(&self) -> f32 {
+        self.seal
+    }
+}
+
+pub const ALL: [(&str, u64); 26] = [
+    ("_GET_SCRIPT_TIME_SCALE", GET_SCRIPT_TIME_SCALE),
+    ("GET_ENTITY_MODEL", GET_ENTITY_MODEL),
+    ("DOES_VEHICLE_HAVE_ROOF", DOES_VEHICLE_HAVE_ROOF),
+    ("IS_VEHICLE_A_CONVERTIBLE", IS_VEHICLE_A_CONVERTIBLE),
+    ("GET_CONVERTIBLE_ROOF_STATE", GET_CONVERTIBLE_ROOF_STATE),
+    ("IS_THIS_MODEL_A_BIKE", IS_THIS_MODEL_A_BIKE),
+    ("IS_THIS_MODEL_A_BOAT", IS_THIS_MODEL_A_BOAT),
+    ("IS_THIS_MODEL_A_BICYCLE", IS_THIS_MODEL_A_BICYCLE),
+    ("IS_THIS_MODEL_A_QUADBIKE", IS_THIS_MODEL_A_QUADBIKE),
+    ("IS_VEHICLE_WINDOW_INTACT", IS_VEHICLE_WINDOW_INTACT),
+    ("GET_VEHICLE_DOOR_ANGLE_RATIO", GET_VEHICLE_DOOR_ANGLE_RATIO),
     ("PLAYER_PED_ID", PLAYER_PED_ID),
     ("GET_ENTITY_COORDS", GET_ENTITY_COORDS),
     ("GET_ENTITY_HEADING", GET_ENTITY_HEADING),
@@ -53,6 +166,8 @@ pub struct Snapshot {
     pub suppressed: bool,
     pub underwater: bool,
     pub interior: i32,
+    /// Raw script time scale; 0 when the native gave no answer.
+    pub time_scale: f32,
 }
 
 /// Reports missing natives once.
@@ -149,6 +264,8 @@ pub fn snapshot(natives: Natives) -> Option<Snapshot> {
         suppressed: is_silenced(natives, ped),
         underwater: truthy(natives, IS_PED_SWIMMING_UNDER_WATER, ped),
         interior: interior(natives, ped),
+        time_scale: call::<1>(natives, GET_SCRIPT_TIME_SCALE, &[])
+            .map_or(0.0, |r| f32::from_bits(r[0] as u32)),
     })
 }
 

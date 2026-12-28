@@ -42,17 +42,51 @@ pub(super) struct Tail {
     gain: f32,
     pan: [f32; 2],
     lp: [Stream; 2],
+    /// Source frames per output frame.
+    rate: f32,
 }
 
 impl Tail {
-    pub(super) fn new(samples: &Arc<[[f32; 2]]>, gain: f32, cutoff_hz: f32, pan: [f32; 2]) -> Self {
-        Self { samples: Arc::clone(samples), gain, pan, lp: [Stream::new(cutoff_hz); 2] }
+    pub(super) fn new(
+        samples: &Arc<[[f32; 2]]>,
+        gain: f32,
+        cutoff_hz: f32,
+        pan: [f32; 2],
+        rate: f32,
+    ) -> Self {
+        Self { samples: Arc::clone(samples), gain, pan, lp: [Stream::new(cutoff_hz); 2], rate }
+    }
+
+    fn len(&self) -> usize {
+        if (self.rate - 1.0).abs() <= 1e-3 {
+            self.samples.len()
+        } else {
+            (self.samples.len() as f32 / self.rate) as usize
+        }
+    }
+
+    /// Catmull-Rom read of channel `c` at output frame `i`.
+    #[inline]
+    fn read(&self, c: usize, i: usize) -> f32 {
+        if (self.rate - 1.0).abs() <= 1e-3 {
+            return self.samples[i][c];
+        }
+        let pos = i as f64 * f64::from(self.rate);
+        let k = pos as usize;
+        let t = (pos - k as f64) as f32;
+        let at = |j: usize| self.samples.get(j).map_or(0.0, |f| f[c]);
+        let (p0, p1, p2, p3) = (at(k.saturating_sub(1)), at(k), at(k + 1), at(k + 2));
+        p1 + 0.5
+            * t
+            * (p2 - p0
+                + t * (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3 + t * (3.0 * (p1 - p2) + p3 - p0)))
     }
 
     /// Channel `c` of frame `i`.
     #[inline]
     fn sample(&mut self, c: usize, i: usize) -> f32 {
-        let x = self.lp[c].run(self.samples[i][c] * self.gain);
+        let x = self.read(c, i);
+        let x = self.lp[c].run(x * self.gain);
         swell(x, i, TAIL_FADE) * self.pan[c]
     }
 }
@@ -77,8 +111,9 @@ impl Rumble {
 
     #[inline]
     fn frame(&mut self, i: usize) -> [f32; 2] {
-        let left = if i < self.tail.samples.len() { self.sample(1, i) } else { 0.0 };
-        let right = i.checked_sub(SKEW).map_or(0.0, |j| self.sample(0, j));
+        let len = self.tail.len();
+        let left = if i < len { self.sample(1, i) } else { 0.0 };
+        let right = i.checked_sub(SKEW).filter(|&j| j < len).map_or(0.0, |j| self.sample(0, j));
         [left, right]
     }
 }
@@ -94,9 +129,9 @@ impl Source {
     pub(super) fn len(&self) -> usize {
         match self {
             Self::Buffer(frames) => frames.len(),
-            Self::Tail(tail, _) => tail.samples.len(),
+            Self::Tail(tail, _) => tail.len(),
             Self::Rumble(rumble) if rumble.tail.samples.is_empty() => 0,
-            Self::Rumble(rumble) => rumble.tail.samples.len() + SKEW,
+            Self::Rumble(rumble) => rumble.tail.len() + SKEW,
         }
     }
 

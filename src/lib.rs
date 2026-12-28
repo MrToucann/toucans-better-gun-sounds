@@ -3,6 +3,7 @@
 pub mod acoustics;
 pub mod assets;
 pub mod config;
+pub mod ducking;
 pub mod dsp;
 pub mod feeder;
 pub mod hooks;
@@ -210,6 +211,8 @@ struct State {
     probed: bool,
     hooked: bool,
     world: World,
+    apu_tap: Option<u64>,
+    cabin: natives::CabinPoll,
 }
 
 pub struct BgsMod {
@@ -297,7 +300,16 @@ impl BgsMod {
         let Some(stream) = audio.stream_open(48_000, 2, 1.0) else { return };
         let Sink::Inline(engine) = std::mem::take(&mut state.core.sink) else { return };
         match Feeder::spawn(audio, stream, engine) {
-            Ok(feeder) => state.core.sink = Sink::Threaded(feeder),
+            Ok(feeder) => {
+                state.core.sink = Sink::Threaded(feeder);
+                if state.apu_tap.is_none() {
+                    let user = std::ptr::from_ref(&ducking::DUCK_GAIN_BITS) as usize;
+                    state.apu_tap = audio.register_apu_tap(ducking::apu_tap, user);
+                    if state.apu_tap.is_none() {
+                        self.host.log(LogLevel::Warn, "APU tap unavailable: no mix ducking");
+                    }
+                }
+            }
             Err(error) => {
                 audio.stream_close(stream);
                 // The mixer went with the failed spawn; restore the settings on its replacement.
@@ -323,6 +335,14 @@ impl BgsMod {
             natives::report(self.host);
         }
         natives::snapshot(natives)
+    }
+
+    fn time_scale(&self, state: &State, seen: &Snapshot) -> f32 {
+        if state.core.config.flag(Param::SlowMoPitch) {
+            dsp::sanitize_time_scale(seen.time_scale)
+        } else {
+            1.0
+        }
     }
 
     /// Replaces the gunshots of nearby NPCs.
@@ -359,6 +379,8 @@ impl BgsMod {
                 mine: false,
                 suppressed: natives::is_silenced(natives, ped),
                 underwater: false,
+                time_scale: self.time_scale(state, seen),
+                cabin_seal: state.cabin.seal(),
             };
             let interior = natives::interior(natives, ped);
             let mut probe = natives::NativeProbe { natives, ignore: seen.ped };
@@ -422,6 +444,8 @@ impl BgsMod {
             self.host.log(LogLevel::Info, &line);
         }
         let listener = Listener { pos: seen.listener, yaw_rad: seen.yaw_rad };
+        let cabin_on = state.core.config.flag(Param::VehicleAcoustics);
+        state.cabin.update(natives, seen.ped, cabin_on, now, dt);
         // Synchronous ray probes stall the script thread, so the whole tick shares one budget.
         let mut npc_budget = NPC_SYNC_MISSES_PER_TICK;
         self.npc_shots(state, &seen, &listener, now, &mut npc_budget);
@@ -438,6 +462,8 @@ impl BgsMod {
             mine: true,
             suppressed: seen.suppressed,
             underwater: seen.underwater,
+            time_scale: self.time_scale(state, &seen),
+            cabin_seal: state.cabin.seal(),
         };
         let mut probe = natives::NativeProbe { natives, ignore: seen.ped };
         let played = state.core.on_shot_budgeted(
@@ -518,6 +544,7 @@ impl NativeMod for BgsMod {
             self.silence(state);
             state.trigger.reset(hooks::player_muted());
             state.world.reset();
+            state.cabin = natives::CabinPoll::default();
             if !player_ready {
                 state.core.cache.clear();
             }
@@ -544,11 +571,15 @@ impl NativeMod for BgsMod {
 
     fn shutdown(&self) {
         hooks::remove(self.host);
+        if let Some(tap) = self.lock().apu_tap.take() {
+            self.host.audio().unregister_apu_tap(tap);
+        }
         let sink = std::mem::take(&mut self.lock().core.sink);
         if let Sink::Threaded(mut feeder) = sink {
             feeder.stop();
             self.host.audio().stream_close(feeder.stream);
         }
+        ducking::publish(&ducking::DUCK_GAIN_BITS, 1.0);
     }
 }
 

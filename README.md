@@ -10,9 +10,13 @@ Native Linux (`.so`, PengVIn ABI v1.2+ — works on Stable & Nightly) clean-room
 - **Calibrated Outdoor Tails & Master Bus:** Windowed-RMS (`0.35–1.20 s`) `_tail.wav` normalization with `sniper_A → sniper_B` sharing and sibling fallbacks, 2nd-order RBJ `200 Hz` low-shelf, peak limiter (`2.4`), and stereo-linked linear-to-`0.7` soft clipper.
 - **Acoustic Profile:** `OG BGS (Faithful)` (default) uses the original master order (`0.6` voice gain, limiter, soft clip, bass shelf, volume, soft clip). `Enhanced` applies volume ahead of a single clipper for more close-shot headroom and distance contrast. Also `acoustic_profile = 0|1` in `overrides.ini` (the menu wins).
 - **Linux / PengVIn Improvements:** Physically modeled inverse-distance rolloff, air-absorption LPF, sample-accurate `dist / 343 m/s` propagation delay, NPC gunshots, supersonic bullet cracks & subsonic air whooshes, swappable `sounds/<pack>/` packs in PengVIn Settings, `End` A/B live toggle, and `overrides.ini`.
+- **Mix Ducking:** close gunfire dips the game's own audio (APU tap) with a short recovery, deeper indoors. Slider `mix_ducking`, `0` disables.
+- **Vehicle Cabin Acoustics:** your own shots boom inside a closed cabin and outside shots are muffled, opening up as windows break or doors open (`vehicle_acoustics`).
+- **Slow-Mo Pitch:** shots and tails stretch and deepen with the game's time scale (`slow_mo_pitch`).
+- **Mechanical Action:** bolt/slide click-clack behind each blast (`mechanical_action`). A pack can replace it with a 48 kHz mono 16-bit `<pack>_mech.wav` or `mech_<class>.wav`.
 
 ## Installation
-1. Download `bgs-better-gun-sounds-pengvin-v1.0.2.zip` from [Releases](../../releases) and extract `bgs-better-gun-sounds/` into `~/.local/share/PengVIn/mods/`.
+1. Download `bgs-better-gun-sounds-pengvin-v1.0.3.zip` from [Releases](../../releases) and extract `bgs-better-gun-sounds/` into `~/.local/share/PengVIn/mods/`.
 2. Download the original Windows **BGS - Better Gun Sounds** pack from [gta6-mods.fr/en/bgs-better-gun-sounds](https://gta6-mods.fr/en/bgs-better-gun-sounds/) and copy its 67 `.wav` files + `levels.txt` into:
    ```text
    ~/.local/share/PengVIn/mods/bgs-better-gun-sounds/sounds/default/

@@ -14,7 +14,9 @@ use crate::weapons::WeaponClass;
 const VK_END: u8 = 0x23;
 
 /// `(param, label, step)`.
-const SLIDERS: [(Param, &str, f64); 16] = [
+const SLIDERS: [(Param, &str, f64); 18] = [
+    (Param::MixDucking, "Mix ducking", 0.05),
+    (Param::MechanicalAction, "Mechanical action", 0.05),
     (Param::Volume, "Volume", 0.05),
     (Param::BassDb, "Bass (dB)", 1.0),
     (Param::StereoWidth, "Stereo width", 0.1),
@@ -33,7 +35,9 @@ const SLIDERS: [(Param, &str, f64); 16] = [
     (Param::BulletAir, "Bullet whoosh", 0.1),
 ];
 
-const TOGGLES: [(Param, &str, &str); 4] = [
+const TOGGLES: [(Param, &str, &str); 6] = [
+    (Param::VehicleAcoustics, "Vehicle acoustics", "Cabin boom and glass muffling in vehicles."),
+    (Param::SlowMoPitch, "Slow-mo pitch", "Stretch and deepen gunshots in slow motion."),
     (Param::EarRinging, "Ear ringing", "A tone after close unsuppressed shots indoors."),
     (Param::Enabled, "Enabled", "Off restores the base game's gun audio."),
     (Param::NpcShots, "NPC shots", "Process gunfire from other characters."),

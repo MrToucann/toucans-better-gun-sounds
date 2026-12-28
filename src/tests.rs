@@ -200,6 +200,28 @@ fn binaural_cues_follow_the_shooter() {
 }
 
 #[test]
+fn own_shots_stay_centred_over_the_shoulder() {
+    let mut cfg = BgsConfig::default();
+    // Direct blast only.
+    for param in [Param::Echo, Param::GroundEcho, Param::Reverb, Param::Tail, Param::Distant] {
+        cfg.set(param, 0.0);
+    }
+    let listener = Listener { pos: Vec3::new(0.75, -1.6, 1.5), ..Listener::default() };
+    let rms = |mine: bool| {
+        let mut engine = DspEngine::default();
+        let pack = bank().pack("pistol_A").unwrap();
+        let shot = ShotEvent { mine, ..shot_at(Vec3::new(0.0, 0.0, 1.0)) };
+        engine.trigger_shot(pack, &cfg, &shot, &listener, &outdoor());
+        let out = render(&mut engine, 1.0);
+        [0, 1].map(|c| (out.iter().map(|f| f[c] * f[c]).sum::<f32>() / out.len() as f32).sqrt())
+    };
+    let [left, right] = rms(true);
+    assert!(left > 0.0 && (left - right).abs() / left < 0.01, "own {left} {right}");
+    let [left, right] = rms(false);
+    assert!(left > 1.5 * right, "npc {left} {right}");
+}
+
+#[test]
 fn walls_muffle_and_rooms_reverberate() {
     let cfg = BgsConfig::default();
     let shot = shot_at(Vec3::new(0.0, 20.0, 0.0));
@@ -1590,4 +1612,243 @@ fn suppressed_body_only_colours_handguns_and_smgs() {
         let coloured = matches!(class, WeaponClass::Pistol | WeaponClass::Revolver | WeaponClass::Smg);
         assert_eq!(shape("0") != shape("1"), coloured, "{class:?}");
     }
+}
+
+// Realism upgrades: ducking, vehicle cabin, slow motion and mechanical action.
+
+fn with(params: &[(Param, f32)]) -> BgsConfig {
+    let mut cfg = BgsConfig::default();
+    params.iter().for_each(|&(p, v)| cfg.set(p, v));
+    cfg
+}
+
+/// Ducking gain every millisecond after one shot.
+fn duck_curve(cfg: &BgsConfig, shot: ShotEvent, env: &EnvironmentProfile) -> Vec<f32> {
+    let mut engine = DspEngine::default();
+    let pack = bank().pack("pistol_A").unwrap();
+    engine.trigger_shot(pack, cfg, &shot, &Listener::default(), env);
+    let mut block = [0.0; 96];
+    (0..600)
+        .map(|_| {
+            engine.render(&mut block);
+            engine.duck_gain()
+        })
+        .collect()
+}
+
+#[test]
+fn close_shots_duck_the_mix_and_recover() {
+    let mine = ShotEvent { mine: true, ..shot_at(Vec3::new(0.0, 1.0, 0.0)) };
+    let indoor_env = solve(&room(3.0), 1);
+    assert!(indoor_env.indoor);
+    let cfg = BgsConfig::default();
+    let [out, inside] = [outdoor(), indoor_env].map(|env| duck_curve(&cfg, mine, &env));
+    let floor = |c: &[f32]| c.iter().copied().fold(1.0, f32::min);
+    let recovered = |c: &[f32]| c.iter().rposition(|&g| g < 0.999).unwrap();
+    for curve in [&out, &inside] {
+        assert!((0.40..=0.63).contains(&floor(curve)), "{}", floor(curve));
+        assert!((140..=360).contains(&recovered(curve)), "{}", recovered(curve));
+    }
+    assert!(floor(&inside) < floor(&out));
+    assert!(recovered(&inside) > recovered(&out));
+    let off = duck_curve(&with(&[(Param::MixDucking, 0.0)]), mine, &outdoor());
+    assert!(off.iter().all(|&g| g == 1.0));
+    let far = duck_curve(&cfg, shot_at(Vec3::new(0.0, 100.0, 0.0)), &outdoor());
+    assert!(far.iter().all(|&g| g == 1.0));
+}
+
+#[test]
+fn apu_tap_is_safe_and_scales_in_place() {
+    use crate::ducking::{apu_tap, publish};
+    use std::sync::atomic::AtomicU32;
+    static GAIN: AtomicU32 = AtomicU32::new(0);
+    let user = &raw const GAIN as usize;
+    let run = |gain: f32, buf: &mut [f32], channels: u16| {
+        publish(&GAIN, gain);
+        let frames = buf.len() / usize::from(channels.max(1));
+        // SAFETY: a live static and a buffer of `frames * channels` floats.
+        unsafe { apu_tap(user, 7, channels, buf.as_mut_ptr(), frames) };
+    };
+    let mut buf = [0.5_f32; 64];
+    run(1.0, &mut buf, 2);
+    assert_eq!(buf, [0.5; 64]);
+    for bad in [f32::NAN, f32::INFINITY] {
+        run(bad, &mut buf, 2);
+        assert_eq!(buf, [0.5; 64]);
+    }
+    run(0.5, &mut buf, 2);
+    assert!(buf.iter().all(|&x| (x - 0.25).abs() < 1e-6));
+    let mut dirty = [f32::NAN, f32::INFINITY, 0.0, 1.0];
+    run(0.5, &mut dirty, 2);
+    assert!(dirty.iter().all(|x| x.is_finite()));
+    let mut silent = [0.0_f32; 32];
+    run(0.4, &mut silent, 1);
+    assert_eq!(silent, [0.0; 32]);
+    // Deep ducking dulls alternating samples beyond the gain alone.
+    let mut hiss: [f32; 64] = std::array::from_fn(|i| if i % 2 == 0 { 1.0 } else { -1.0 });
+    run(0.4, &mut hiss, 1);
+    assert!(hiss[63].abs() < 0.3);
+    let mut wide = [1.0_f32; 24];
+    run(0.5, &mut wide, 12);
+    assert_eq!(wide, [0.5; 24]);
+    run(0.5, &mut buf, 0);
+    // SAFETY: null and empty inputs must be ignored.
+    unsafe {
+        apu_tap(user, 0, 2, std::ptr::null_mut(), 16);
+        apu_tap(user, 0, 2, buf.as_mut_ptr(), 0);
+        apu_tap(0, 0, 2, buf.as_mut_ptr(), 32);
+    }
+}
+
+#[test]
+fn cabin_seal_tracks_roof_glass_and_doors() {
+    use crate::natives::compute_cabin_seal as seal;
+    let (glass, shut) = ([true; 4], [0.0; 4]);
+    assert_eq!(seal(true, true, false, false, 0, glass, shut), 1.0);
+    assert_eq!(seal(false, true, false, false, 0, glass, shut), 0.0);
+    assert_eq!(seal(true, false, false, false, 0, glass, shut), 0.0);
+    assert_eq!(seal(true, true, true, false, 0, glass, shut), 0.0);
+    assert_eq!(seal(true, true, false, true, 0, glass, shut), 1.0);
+    assert_eq!(seal(true, true, false, true, 2, glass, shut), 0.0);
+    for state in [1, 3] {
+        let s = seal(true, true, false, true, state, glass, shut);
+        assert!(s > 0.0 && s < 1.0);
+    }
+    let one = seal(true, true, false, false, 0, [false, true, true, true], shut);
+    let all = seal(true, true, false, false, 0, [false; 4], shut);
+    assert!(one < 1.0 && all < one && all >= 0.0);
+    let door = seal(true, true, false, false, 0, glass, [0.8, 0.0, 0.0, f32::NAN]);
+    assert!(door < 1.0 && door > 0.0);
+    assert_eq!(seal(true, true, false, false, 0, [false; 4], [1.0; 4]), 0.0);
+}
+
+/// Energy between about 120 and 280 Hz.
+fn boom_energy(frames: &[[f32; 2]]) -> f64 {
+    let (mut a, mut b) = (OnePole::new(280.0), OnePole::new(120.0));
+    frames.iter().map(|f| f64::from(a.low(f[0] + f[1]) - b.low(f[0] + f[1])).powi(2)).sum()
+}
+
+#[test]
+fn vehicle_cabin_booms_own_shots_and_muffles_others() {
+    let cfg = BgsConfig::default();
+    let render = |mine, cabin_seal, cfg: &BgsConfig| {
+        let shot = ShotEvent { mine, cabin_seal, ..shot_at(Vec3::new(0.0, 6.0, 0.0)) };
+        render_shot(cfg, shot, &outdoor())[..24_000].to_vec()
+    };
+    let (open, inside) = (render(true, 0.0, &cfg), render(true, 1.0, &cfg));
+    assert!(boom_energy(&inside) > 1.3 * boom_energy(&open));
+    let [clear, half, sealed] = [0.0, 0.5, 1.0].map(|s| render(false, s, &cfg));
+    assert!(energy(&sealed) < energy(&half) && energy(&half) < energy(&clear));
+    assert!(brightness(&sealed) < brightness(&half) && brightness(&half) < brightness(&clear));
+    let off = with(&[(Param::VehicleAcoustics, 0.0)]);
+    assert_eq!(render(false, 1.0, &off), clear);
+}
+
+/// Frames until the signal stays 40 dB under its peak.
+fn length_of(x: &[f32]) -> usize {
+    let peak = x.iter().fold(0.0_f32, |m, v| m.max(v.abs()));
+    x.iter().rposition(|v| v.abs() > 0.01 * peak).unwrap()
+}
+
+/// Mean frequency proxy: zero crossings per sample over `n` samples.
+fn crossings(x: &[f32], n: usize) -> f64 {
+    x[..n].windows(2).filter(|w| (w[0] < 0.0) != (w[1] < 0.0)).count() as f64 / n as f64
+}
+
+#[test]
+fn slow_motion_stretches_and_lowers_shot_and_tail() {
+    assert_eq!(sanitize_time_scale(f32::NAN), 1.0);
+    assert_eq!(sanitize_time_scale(0.0), 1.0);
+    assert_eq!(sanitize_time_scale(0.01), 0.25);
+    assert_eq!(sanitize_time_scale(3.0), 1.0);
+    let cfg = BgsConfig::default();
+    let pack = bank().pack("pistol_A").unwrap();
+    let dry = |time_scale| {
+        let shot = ShotEvent { weapon_hash: PISTOL, time_scale, ..ShotEvent::default() };
+        DspEngine::default().shape(&pack.shots[0], &cfg, WeaponClass::Pistol, &shot)
+    };
+    let (normal, slow) = (dry(1.0), dry(0.5));
+    let ratio = slow.len() as f64 / normal.len() as f64;
+    assert!((1.99..=2.01).contains(&ratio), "{ratio}");
+    assert!((1.8..=2.2).contains(&(length_of(&slow) as f64 / length_of(&normal) as f64)));
+    assert!(crossings(&slow, 9_600) < 0.75 * crossings(&normal, 4_800));
+    // Tail alone.
+    let only_tail = with(&[
+        (Param::Shot, 0.0),
+        (Param::Echo, 0.0),
+        (Param::Reverb, 0.0),
+        (Param::GroundEcho, 0.0),
+        (Param::Distant, 0.0),
+        (Param::Punch, 0.0),
+        (Param::MechanicalAction, 0.0),
+    ]);
+    let tail = |time_scale| {
+        let mut cfg = only_tail.clone();
+        cfg.overrides.class.clear();
+        let shot = ShotEvent { time_scale, ..shot_at(Vec3::new(0.0, 2.0, 0.0)) };
+        let mut engine = DspEngine::default();
+        engine.trigger_shot(pack, &cfg, &shot, &Listener::default(), &outdoor());
+        let mut frames = 0;
+        let mut block = [0.0; 512];
+        let mut mono = Vec::new();
+        while engine.is_active() && frames < 2_000_000 {
+            engine.render(&mut block);
+            mono.extend(block.as_chunks::<2>().0.iter().map(|f| f[0]));
+            frames += 256;
+        }
+        mono
+    };
+    let (normal, slow) = (tail(1.0), tail(0.5));
+    let ratio = slow.len() as f64 / normal.len() as f64;
+    assert!((1.9..=2.1).contains(&ratio), "{ratio}");
+    assert!(crossings(&slow, 48_000) < 0.8 * crossings(&normal, 24_000));
+}
+
+#[test]
+fn mechanical_action_follows_the_blast_and_scales() {
+    use crate::dsp::shape::add_action;
+    for class in WeaponClass::ALL {
+        let act = |suppressed, amount, ts| {
+            let mut out = Vec::new();
+            add_action(&mut out, None, class, suppressed, amount, ts);
+            out
+        };
+        for ts in [1.0, 0.5] {
+            let out = act(false, 0.8, ts);
+            let first = out.iter().position(|x| x.abs() > 1e-4).unwrap() as f32 / 48.0 * ts;
+            assert!((18.0..=40.0).contains(&first), "{class:?} {first}");
+        }
+        let sum = |x: Vec<f32>| x.iter().map(|v| v * v).sum::<f32>();
+        let base = sum(act(false, 0.8, 1.0));
+        assert!((sum(act(false, 2.0, 1.0)) / base - 6.25).abs() < 0.05);
+        assert!(sum(act(true, 0.8, 1.0)) > base);
+    }
+    let pack = bank().pack("pistol_A").unwrap();
+    assert!(pack.mech.is_none());
+    for key in ["pistol_A", "shotgun_A", "sniper_A"] {
+        let hash = WEAPONS.iter().find(|w| w.pack_key == key).unwrap().weapon_hash;
+        let render = |amount| {
+            let shot = ShotEvent { weapon_hash: hash, suppressed: true, mine: true, ..shot_at(Vec3::new(0.0, 2.0, 0.0)) };
+            let mut engine = DspEngine::default();
+            let cfg = with(&[(Param::MechanicalAction, amount)]);
+            engine.trigger_shot(bank().pack(key).unwrap(), &cfg, &shot, &Listener::default(), &outdoor());
+            render(&mut engine, 0.1)
+        };
+        let [none, normal, loud] = [0.0, 0.8, 2.0].map(render);
+        let added = |x: &[[f32; 2]], from: usize, to: usize| -> f32 {
+            (from * 48..to * 48).map(|i| (x[i][0] - none[i][0]).powi(2)).sum()
+        };
+        assert!(added(&normal, 0, 15) < 1e-9, "{key}");
+        assert!(added(&normal, 18, 60) > 1e-4, "{key}");
+        assert!(added(&loud, 18, 60) > added(&normal, 18, 60), "{key}");
+    }
+}
+
+#[test]
+fn recorded_action_is_optional_and_overrides_the_synth() {
+    use crate::dsp::shape::add_action;
+    let mut out = Vec::new();
+    add_action(&mut out, Some(&[0.5; 8]), WeaponClass::Rifle, false, 1.0, 1.0);
+    assert_eq!(out.len(), 1_008 + 8);
+    assert!(out[..1_008].iter().all(|&x| x == 0.0) && out[1_008..].iter().all(|&x| x == 0.5));
 }
