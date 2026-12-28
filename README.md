@@ -1,6 +1,6 @@
 # BGS - Better Gun Sounds (PengVIn Linux Port)
 
-Native Linux (`.so`, PengVIn ABI v1.6) clean-room port of **BGS - Better Gun Sounds** for GTA VI on Linux / PengVIn, faithfully implementing the original Windows `.asi`'s acoustic synthesis pipeline plus targeted physics and PengVIn improvements.
+Native Linux (`.so`, PengVIn ABI v1.2+ — works on Stable & Nightly) clean-room port of **BGS - Better Gun Sounds** for GTA VI on Linux / PengVIn, faithfully implementing the original Windows `.asi`'s acoustic synthesis pipeline plus targeted physics and PengVIn improvements.
 
 > **Credits:** Original Windows mod & sound pack by the **BGS - Better Gun Sounds** author ([gta6-mods.fr/en/bgs-better-gun-sounds](https://gta6-mods.fr/en/bgs-better-gun-sounds/)). This repository contains **code only** — no copyrighted game assets or third-party `.wav` files are redistributed here.
 
@@ -12,7 +12,7 @@ Native Linux (`.so`, PengVIn ABI v1.6) clean-room port of **BGS - Better Gun Sou
 - **Linux / PengVIn Improvements:** Physically modeled inverse-distance rolloff, air-absorption LPF, sample-accurate `dist / 343 m/s` propagation delay, NPC gunshots, supersonic bullet cracks & subsonic air whooshes, swappable `sounds/<pack>/` packs in PengVIn Settings, `End` A/B live toggle, and `overrides.ini`.
 
 ## Installation
-1. Download `bgs-better-gun-sounds-pengvin-v1.0.1.zip` from [Releases](../../releases) and extract `bgs-better-gun-sounds/` into `~/.local/share/PengVIn/mods/`.
+1. Download `bgs-better-gun-sounds-pengvin-v1.0.2.zip` from [Releases](../../releases) and extract `bgs-better-gun-sounds/` into `~/.local/share/PengVIn/mods/`.
 2. Download the original Windows **BGS - Better Gun Sounds** pack from [gta6-mods.fr/en/bgs-better-gun-sounds](https://gta6-mods.fr/en/bgs-better-gun-sounds/) and copy its 67 `.wav` files + `levels.txt` into:
    ```text
    ~/.local/share/PengVIn/mods/bgs-better-gun-sounds/sounds/default/
