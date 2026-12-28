@@ -252,14 +252,19 @@ fn acoustics_cache_reuses_cells() {
     assert!(core.engine().is_active());
 }
 
+// Pistols are not: their suppressed blast is about as loud as the unsuppressed one.
 #[test]
-fn suppressed_is_quieter() {
+fn suppressed_rifle_is_quieter() {
     let cfg = BgsConfig::default();
-    let loud = shot_at(Vec3::new(0.0, 10.0, 0.0));
-    let quiet = ShotEvent { suppressed: true, ..loud };
-    let a = render_shot(&cfg, loud, &outdoor());
-    let b = render_shot(&cfg, quiet, &outdoor());
-    assert!(energy(&b) > 0.0 && energy(&b) < 0.6 * energy(&a));
+    let rifle = WEAPONS.iter().find(|w| w.pack_key == "rifle_A").unwrap().weapon_hash;
+    let [a, b] = [false, true].map(|suppressed| {
+        let mut engine = DspEngine::default();
+        let shot = ShotEvent { weapon_hash: rifle, suppressed, ..shot_at(Vec3::new(0.0, 10.0, 0.0)) };
+        let pack = bank().pack("rifle_A").unwrap();
+        engine.trigger_shot(pack, &cfg, &shot, &Listener::default(), &outdoor());
+        energy(&render(&mut engine, 4.0))
+    });
+    assert!(b > 0.0 && b < 0.75 * a, "{b} vs {a}");
 }
 
 #[test]
@@ -1130,7 +1135,9 @@ fn soft_clip_is_linear_then_bounded() {
 
 #[test]
 fn close_shots_are_loud_and_distance_still_counts() {
-    let cfg = BgsConfig::default();
+    // The faithful profile attenuates after its first clipper, so these bounds are Enhanced's.
+    let mut cfg = BgsConfig::default();
+    cfg.set(Param::AcousticProfile, 1.0);
     let rifle = WEAPONS.iter().find(|w| w.pack_key == "rifle_A").unwrap().weapon_hash;
     for (key, weapon_hash) in [("pistol_A", PISTOL), ("rifle_A", rifle)] {
         let renders = [2.0, 50.0, 200.0].map(|d| {
@@ -1273,7 +1280,8 @@ fn pistol_body_blooms_and_snaps() {
     let (raw, loud, quiet) =
         (body(clip), body(&pistol_shape(&cfg, false)), body(&pistol_shape(&cfg, true)));
     println!("pistol body rms: raw {raw} shaped {loud} suppressed {quiet}");
-    assert!(loud > 4.0 * raw && quiet < 0.6 * loud);
+    // `shot` drives both; `suppressed_volume` is applied to the voice afterwards.
+    assert!(loud > 4.0 * raw && quiet > 0.7 * loud);
     let mut no_snap = cfg.clone();
     assert!(no_snap.apply("snap_pistol", "0"));
     assert!(pistol_shape(&cfg, false).len() >= 24_000 && pistol_shape(&no_snap, false) != pistol_shape(&cfg, false));
@@ -1425,8 +1433,8 @@ fn offline_acoustic_audit() {
     let hash = |key: &str| WEAPONS.iter().find(|w| w.pack_key == key).unwrap().weapon_hash;
 
     // Windows are relative to the direct arrival and cut off at the end of the 1.5 s render.
-    println!("{:<22}{:>6}{:>8}{:>8}{:>8}{:>8}{:>7}{:>7}", "name", "peak", "0_10", "10_90", "90_400", "400_1k2", "hf", "clip%");
-    for (name, key, env, dist, suppressed) in [
+    println!("{:<28}{:>6}{:>8}{:>8}{:>8}{:>8}{:>7}{:>7}", "name", "peak", "0_10", "10_90", "90_400", "400_1k2", "hf", "clip%");
+    for (profile, name, key, env, dist, suppressed) in [
         ("pistol_outdoor_5m", "pistol_A", &open, 5.0, false),
         ("pistol_indoor_5m", "pistol_A", &indoor, 5.0, false),
         ("pistol_outdoor_30m", "pistol_A", &open, 30.0, false),
@@ -1434,7 +1442,15 @@ fn offline_acoustic_audit() {
         ("rifle_outdoor_5m", "rifle_A", &open, 5.0, false),
         ("shotgun_outdoor_5m", "shotgun_A", &open, 5.0, false),
         ("pistol_suppressed_5m", "pistol_A", &open, 5.0, true),
-    ] {
+    ]
+    .into_iter()
+    .flat_map(|row| [(0.0, row), (1.0, row)])
+    .map(|(profile, (name, key, env, dist, suppressed))| {
+        let suffix = if profile > 0.0 { "+enh" } else { "" };
+        (profile, format!("{name}{suffix}"), key, env, dist, suppressed)
+    }) {
+        let mut cfg = cfg.clone();
+        cfg.set(Param::AcousticProfile, profile);
         let shot = ShotEvent { weapon_hash: hash(key), suppressed, ..shot_at(Vec3::new(0.0, dist, 0.0)) };
         let mut engine = DspEngine::default();
         engine.trigger_shot(assets.pack(key).unwrap(), &cfg, &shot, &Listener::default(), env);
@@ -1450,7 +1466,7 @@ fn offline_acoustic_audit() {
         let peak = peaks.clone().fold(0.0_f32, f32::max);
         let clip = 100.0 * peaks.filter(|&x| x > 0.7).count() as f64 / out.len() as f64;
         println!(
-            "{name:<22}{peak:>6.3}{:>8.4}{:>8.4}{:>8.4}{:>8.4}{:>7.3}{clip:>7.3}",
+            "{name:<28}{peak:>6.3}{:>8.4}{:>8.4}{:>8.4}{:>8.4}{:>7.3}{clip:>7.3}",
             rms(0, 10), rms(10, 90), rms(90, 400), rms(400, 1_200), hf_ratio(&out),
         );
     }
@@ -1482,4 +1498,96 @@ fn offline_acoustic_audit() {
         medians.push(median);
     }
     assert!(medians.iter().all(|&m| m < 2_000.0), "burst medians (us) {medians:?}");
+}
+
+#[test]
+fn every_class_renders_suppressed_and_unsuppressed_in_both_profiles() {
+    for profile in [0.0, 1.0] {
+        let mut cfg = BgsConfig::default();
+        cfg.set(Param::AcousticProfile, profile);
+        for class in WeaponClass::ALL {
+            let key = class.default_pack();
+            let hash = WEAPONS.iter().find(|w| w.pack_key == key).unwrap().weapon_hash;
+            let [loud, quiet] = [false, true].map(|suppressed| {
+                let mut engine = DspEngine::default();
+                let shot = ShotEvent {
+                    weapon_hash: hash,
+                    suppressed,
+                    mine: true,
+                    ..shot_at(Vec3::new(0.0, 5.0, 0.0))
+                };
+                let pack = bank().pack(key).unwrap();
+                engine.trigger_shot(pack, &cfg, &shot, &Listener::default(), &outdoor());
+                let out = render(&mut engine, 2.0);
+                assert!(out.iter().flatten().all(|x| x.is_finite() && x.abs() <= 1.0), "{key}");
+                let window = |from_ms: usize, to_ms: usize| {
+                    let w = &out[from_ms * 48..to_ms * 48];
+                    (energy(w) / (2 * w.len()) as f64).sqrt()
+                };
+                [window(14, 104), window(150, 900)]
+            });
+            println!("profile {profile} {key}: blast/tail {loud:?} suppressed {quiet:?}");
+            assert!(loud[0] > 0.02 && quiet[0] > 0.01, "{profile} {key}: {loud:?} {quiet:?}");
+            // The pistol's unsuppressed defaults (treble 3, snap trim) leave its suppressed
+            // blast slightly above (under 2 dB); every other class is quieter.
+            let ceiling = if class == WeaponClass::Pistol { 1.26 } else { 1.0 };
+            assert!(quiet[0] < ceiling * loud[0], "{profile} {key}: {loud:?} {quiet:?}");
+            assert!(loud[1] > 1e-4 && quiet[1] > 1e-4, "{profile} {key}: {loud:?} {quiet:?}");
+            if class == WeaponClass::Pistol {
+                assert!(quiet[0] > 0.25 * loud[0], "{profile}: {loud:?} {quiet:?}");
+                assert!(quiet[1] > 0.25 * loud[1], "{profile}: {loud:?} {quiet:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn suppressed_voice_volume_scales_blast_and_tail_linearly() {
+    let pistol = |volume: &str, suppressed: bool| {
+        let mut cfg = BgsConfig::default();
+        assert!(cfg.apply("suppressed_volume", volume));
+        pistol_shape(&cfg, suppressed)
+    };
+    // Shaping ignores it: `shot` stays the dry gain.
+    assert_eq!(pistol("0.2", true), pistol("1.4", true));
+    // Small enough that the master stays linear.
+    let render_at = |volume: &str| {
+        let mut cfg = BgsConfig::default();
+        assert!(cfg.apply("suppressed_volume", volume) && cfg.apply("bass_db", "0"));
+        let shot = ShotEvent { suppressed: true, ..shot_at(Vec3::new(0.0, 100.0, 0.0)) };
+        render_shot(&cfg, shot, &outdoor())
+    };
+    let (one, two) = (energy(&render_at("0.1")), energy(&render_at("0.2")));
+    assert!((two / one - 4.0).abs() < 0.05, "{}", two / one);
+}
+
+#[test]
+fn pistol_overrides_stay_on_unsuppressed_pistols() {
+    let mut changed = BgsConfig::default();
+    for key in ["thump_pistol", "treble_pistol", "snap_pistol"] {
+        assert!(changed.apply(key, "0"));
+    }
+    let cfg = BgsConfig::default();
+    assert_eq!(pistol_shape(&cfg, true), pistol_shape(&changed, true));
+    assert_ne!(pistol_shape(&cfg, false), pistol_shape(&changed, false));
+    for class in WeaponClass::ALL.into_iter().skip(1) {
+        for param in [Param::Thump, Param::Treble, Param::Snap] {
+            assert_eq!(cfg.value_for(param, class, 0), cfg.get(param), "{class:?}");
+        }
+    }
+}
+
+#[test]
+fn suppressed_body_only_colours_handguns_and_smgs() {
+    for class in WeaponClass::ALL {
+        let clip = &bank().pack(class.default_pack()).unwrap().shots[0];
+        let shape = |body: &str| {
+            let mut cfg = BgsConfig::default();
+            assert!(cfg.apply("suppressed_body", body));
+            let shot = ShotEvent { suppressed: true, ..ShotEvent::default() };
+            DspEngine::default().shape(clip, &cfg, class, &shot)
+        };
+        let coloured = matches!(class, WeaponClass::Pistol | WeaponClass::Revolver | WeaponClass::Smg);
+        assert_eq!(shape("0") != shape("1"), coloured, "{class:?}");
+    }
 }

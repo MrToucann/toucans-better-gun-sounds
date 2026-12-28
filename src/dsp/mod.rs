@@ -26,6 +26,8 @@ pub(crate) fn cat_tail_scale(class: WeaponClass) -> f32 {
 }
 
 pub const MAX_VOICES: usize = 96;
+/// BGS's voice gain ahead of the limiter (`0x1800532ab`).
+const OG_VOICE_GAIN: f32 = 0.6;
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Listener {
@@ -117,6 +119,8 @@ pub struct DspEngine {
     /// Something has been rendered since the engine was last idle.
     sounding: bool,
     width: f32,
+    /// Master order: `false` is BGS's, `true` puts the volume ahead of a single clipper.
+    enhanced: bool,
 }
 
 impl Default for DspEngine {
@@ -136,6 +140,7 @@ impl Default for DspEngine {
             volume_now: volume,
             sounding: false,
             width: 1.0,
+            enhanced: false,
         }
     }
 }
@@ -168,6 +173,7 @@ impl DspEngine {
         }
         self.bass.iter_mut().for_each(|b| b.set_gain(cfg.get(Param::BassDb)));
         self.width = cfg.get(Param::StereoWidth);
+        self.enhanced = cfg.flag(Param::AcousticProfile);
     }
 
     /// False when the voice was not scheduled.
@@ -208,8 +214,9 @@ impl DspEngine {
         let sup = shot.suppressed;
         let settings = shape::Shaping {
             suppressed: sup,
-            // BGS levels the two separately.
-            dry_gain: p(if sup { Param::SuppressedVolume } else { Param::Shot }),
+            // `shot` drives the punch stage and gas layer either way; `suppressed_volume`
+            // scales the finished voice (`0x180052ce0`).
+            dry_gain: p(Param::Shot),
             thump: p(if sup { Param::SuppressedThump } else { Param::Thump }),
             punch: p(Param::Punch),
             snap: p(Param::Snap),
@@ -266,7 +273,9 @@ impl DspEngine {
         // Room for the filters to ring out.
         direct.resize(direct.len() + 960, 0.0);
         lowpass(&mut direct, cutoff);
-        let level = gain * wall_gain;
+        // Reflections and reverb are fed from `direct`, so they inherit this.
+        let voice_scale = if shot.suppressed { p(Param::SuppressedVolume) } else { 1.0 };
+        let level = gain * wall_gain * voice_scale;
         direct.iter_mut().for_each(|x| *x *= level);
         self.push(delay, listener.head(shot.shooter).render(&direct), BLAST);
 
@@ -290,7 +299,7 @@ impl DspEngine {
             * gain.powf(0.65)
             * wall_gain
             * (0.45 + 0.55 * sky)
-            * if shot.suppressed { 0.12 * p(Param::SuppressedVolume) } else { 1.0 };
+            * voice_scale;
         if base_tail_gain > 1e-5 {
             // Echoes travel further than the direct sound, so they are muffled more.
             let far_cutoff = (cutoff / (1.0 + 0.3 * p(Param::MuffleEchoes))).max(120.0);
@@ -356,7 +365,9 @@ impl DspEngine {
         self.push(delay, bus, ECHO);
 
         // Ground bounce: source 1.5 m and ears 1.7 m above the surface.
-        let ground = p(Param::GroundEcho) * (2.0 * env.openness).min(1.0);
+        // `0x18001e789`: a suppressed shot's ground bounce is halved.
+        let suppression = if shot.suppressed { 0.5 } else { 1.0 };
+        let ground = p(Param::GroundEcho) * (2.0 * env.openness).min(1.0) * suppression;
         if ground > 0.0 {
             let height = env.ground_hit_m.unwrap_or(1.5);
             let extra = dist.hypot(height + 1.7) - dist.hypot(height - 1.7);
@@ -513,6 +524,41 @@ impl DspEngine {
         }
     }
 
+    fn widen(&self, frame: [f32; 2]) -> [f32; 2] {
+        let mid = 0.5 * (frame[0] + frame[1]);
+        let side = 0.5 * (frame[0] - frame[1]) * self.width;
+        [mid + side, mid - side]
+    }
+
+    fn shelve(&mut self, mut frame: [f32; 2]) -> [f32; 2] {
+        for (x, shelf) in frame.iter_mut().zip(self.bass.iter_mut()) {
+            *x = shelf.process(*x);
+        }
+        frame
+    }
+
+    fn limit_and_clip(&mut self, frame: [f32; 2]) -> [f32; 2] {
+        let gain = limit(&mut self.limiter, frame[0].abs().max(frame[1].abs()));
+        soft_clip(frame.map(|x| x * gain))
+    }
+
+    /// `0x180052600` -> `0x180047230`: 0.6 voice gain, limiter, clipper, bass shelf, volume,
+    /// clipper.
+    fn master_og(&mut self, frame: [f32; 2]) -> [f32; 2] {
+        let voiced = self.widen(frame).map(|x| x * OG_VOICE_GAIN);
+        let dense = self.limit_and_clip(voiced);
+        let volume = self.volume_now;
+        soft_clip(self.shelve(dense).map(|x| x * volume))
+    }
+
+    /// Volume ahead of the only clipper: more close-shot headroom and distance contrast.
+    fn master_enhanced(&mut self, frame: [f32; 2]) -> [f32; 2] {
+        let shelved = self.shelve(frame);
+        let volume = self.volume_now;
+        let scaled = self.widen(shelved).map(|x| x * volume);
+        self.limit_and_clip(scaled)
+    }
+
     /// Fills interleaved stereo frames.
     pub fn render(&mut self, out: &mut [f32]) {
         let frames = out.len() / 2;
@@ -538,16 +584,8 @@ impl DspEngine {
                 frame[0] += wet[0];
                 frame[1] += wet[1];
             }
-            for (x, shelf) in frame.iter_mut().zip(self.bass.iter_mut()) {
-                *x = shelf.process(*x);
-            }
-            let mid = 0.5 * (frame[0] + frame[1]);
-            let side = 0.5 * (frame[0] - frame[1]) * self.width;
-            let wide = [mid + side, mid - side];
             self.volume_now += (self.volume - self.volume_now) * 0.002;
-            let scaled = wide.map(|x| x * self.volume_now);
-            let gain = limit(&mut self.limiter, scaled[0].abs().max(scaled[1].abs()));
-            *frame = soft_clip(scaled.map(|x| x * gain));
+            *frame = if self.enhanced { self.master_enhanced(*frame) } else { self.master_og(*frame) };
         }
         self.clock = end;
         if !self.is_active() {

@@ -58,6 +58,8 @@ pub struct Requests {
 }
 
 const PISTOL_LEVEL: f64 = 2.0;
+/// Indices are the values of `Param::AcousticProfile`.
+const PROFILES: [&str; 2] = ["OG BGS (Faithful)", "Enhanced"];
 
 /// The menu's current values.
 #[derive(Clone, Debug, PartialEq)]
@@ -71,6 +73,7 @@ pub struct SettingsIds {
     params: Vec<(Param, ConfigId, bool)>,
     pistol: ConfigId,
     pack: ConfigId,
+    profile: ConfigId,
     packs: Vec<String>,
 }
 
@@ -150,6 +153,9 @@ pub fn register(host: Host, requests: &Requests, packs: Vec<String>) -> Result<S
     let pack = cfg
         .register_choice("sound_pack", "Sound pack", "A folder under sounds/.", &options, 0, None, 0)
         .ok_or_else(|| fail("sound_pack"))?;
+    let profile = cfg
+        .register_choice("acoustic_profile", "Acoustic profile", "Master bus: the original BGS punch, or more headroom.", &PROFILES, 0, None, 0)
+        .ok_or_else(|| fail("acoustic_profile"))?;
     cfg.register_button("reload_overrides", "Reload Overrides", "Re-reads overrides.ini.", on_reload, user)
         .ok_or_else(|| fail("reload_overrides"))?;
     cfg.register_button("reset_defaults", "Reset Defaults", "Restores every setting.", on_reset, user)
@@ -160,12 +166,13 @@ pub fn register(host: Host, requests: &Requests, packs: Vec<String>) -> Result<S
         .default_key(KeyChord::key(VK_END))
         .on_trigger(on_toggle, user)
         .ok_or_else(|| fail("bgs_ab_toggle"))?;
-    Ok(SettingsIds { params, pistol, pack, packs })
+    Ok(SettingsIds { params, pistol, pack, profile, packs })
 }
 
 impl SettingsIds {
     pub fn read(&self, host: Host) -> Values {
         let cfg = host.config();
+        let profile = (Param::AcousticProfile, cfg.get_choice(self.profile) as f32);
         let params = self
             .params
             .iter()
@@ -177,6 +184,7 @@ impl SettingsIds {
                 };
                 (param, value)
             })
+            .chain([profile])
             .collect();
         let pack = self.packs.get(cfg.get_choice(self.pack) as usize);
         Values {
@@ -206,5 +214,6 @@ impl SettingsIds {
         }
         cfg.set_float(self.pistol, PISTOL_LEVEL);
         cfg.set_choice(self.pack, 0);
+        cfg.set_choice(self.profile, 0);
     }
 }

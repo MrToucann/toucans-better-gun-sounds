@@ -55,6 +55,8 @@ params! {
     ShowText => "show_text", 0.0, 0.0, 1.0;
     // 420 Hz stage; BGS's mix value is not recovered, so it is off.
     Warmth => "warmth", 0.0, 0.0, 1.0;
+    // Master bus order: 0 = OG BGS (faithful), 1 = enhanced.
+    AcousticProfile => "acoustic_profile", 0.0, 0.0, 1.0;
 }
 
 fn spec(name: &str) -> Option<&'static (Param, &'static str, f32, f32, f32)> {
