@@ -199,8 +199,20 @@ pub(crate) fn matches(host: Host, rva: usize, expected: &[u8]) -> bool {
     host.memory().read(host.title_base() + rva, &mut found) && found == expected
 }
 
+/// Every RVA in this crate belongs to title build 1.0.2.1.
+pub(crate) fn supported_title(host: Host) -> bool {
+    host.title_timestamp() == 0x6AF7_83D4 && host.title_image_size() == 0x0B06_D000
+}
+
 /// Installs the muting detour. Any failure leaves the base game untouched.
 pub fn install(host: Host) -> bool {
+    if !supported_title(host) {
+        host.log(
+            LogLevel::Warn,
+            "unsupported title build (needs 1.0.2.1): gunshot muting, NPC shots and bullet effects disabled",
+        );
+        return false;
+    }
     let _ = HOST.set(host);
     let fail = |reason: &str| {
         host.log(LogLevel::Warn, &format!("gunshot muting unavailable: {reason}"));

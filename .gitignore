@@ -1,4 +1,7 @@
-target/
+/target
 sounds/
 dist/
 *.so
+*.log
+*.ini
+shot_*.txt

@@ -3,14 +3,21 @@ name = "bgs_better_gun_sounds"
 version = "1.0.3"
 edition = "2024"
 publish = false
+license = "MIT"
+rust-version = "1.88"
 
 [lib]
 crate-type = ["cdylib"]
 
 [dependencies]
-pengvin-mod = { path = "/var/home/mr.toucann/PengVIn/crates/pengvin-mod" }
+pengvin-mod = { path = "sdk/pengvin-mod" }
 
 [workspace]
+
+[profile.quick]
+inherits = "release"
+lto = "off"
+incremental = true
 
 # Keeps the audio synthesis real-time in debug builds and tests.
 [profile.dev]

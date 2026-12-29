@@ -1,6 +1,7 @@
 //! Pause-menu settings, the A/B hotkey and `overrides.ini`.
 
 use std::fs;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
@@ -111,24 +112,30 @@ pub fn ensure_overrides(dir: &Path) -> std::io::Result<()> {
 }
 
 unsafe extern "C" fn on_toggle(user: usize, _id: ActionId) {
-    // SAFETY: `user` is the `Requests` inside the live mod.
-    if let Some(r) = unsafe { (user as *const Requests).as_ref() } {
-        r.toggles.fetch_add(1, Ordering::Relaxed);
-    }
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        // SAFETY: `user` is the `Requests` inside the live mod.
+        if let Some(r) = unsafe { (user as *const Requests).as_ref() } {
+            r.toggles.fetch_add(1, Ordering::Relaxed);
+        }
+    }));
 }
 
 unsafe extern "C" fn on_reload(user: usize, _id: ConfigId) {
-    // SAFETY: as in `on_toggle`.
-    if let Some(r) = unsafe { (user as *const Requests).as_ref() } {
-        r.reload.store(true, Ordering::Relaxed);
-    }
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        // SAFETY: as in `on_toggle`.
+        if let Some(r) = unsafe { (user as *const Requests).as_ref() } {
+            r.reload.store(true, Ordering::Relaxed);
+        }
+    }));
 }
 
 unsafe extern "C" fn on_reset(user: usize, _id: ConfigId) {
-    // SAFETY: as in `on_toggle`.
-    if let Some(r) = unsafe { (user as *const Requests).as_ref() } {
-        r.reset.store(true, Ordering::Relaxed);
-    }
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        // SAFETY: as in `on_toggle`.
+        if let Some(r) = unsafe { (user as *const Requests).as_ref() } {
+            r.reset.store(true, Ordering::Relaxed);
+        }
+    }));
 }
 
 pub fn register(host: Host, requests: &Requests, packs: Vec<String>) -> Result<SettingsIds, String> {

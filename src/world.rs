@@ -7,7 +7,7 @@ use pengvin_mod::{Host, LogLevel};
 
 use crate::acoustics::Vec3;
 use crate::dsp::BulletEvent;
-use crate::hooks::matches;
+use crate::hooks::{matches, supported_title};
 
 pub const PEDS_SIG1_RVA: usize = 0x04e4_bc50;
 pub const PEDS_SIG1: [u8; 24] = [
@@ -437,6 +437,10 @@ pub struct World {
 
 impl World {
     pub fn verify(&mut self, host: Host) {
+        // `handle_fn` and `bullets_ok` stay off, so no RVA is read; `hooks::install` logs why.
+        if !supported_title(host) {
+            return;
+        }
         let base = host.title_base();
         let check = |name: &str, signatures: [(usize, &[u8]); 2]| {
             let bad: Vec<String> = signatures

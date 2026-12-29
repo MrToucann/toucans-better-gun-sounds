@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 use crate::Core;
@@ -12,8 +12,20 @@ use crate::dsp::*;
 use crate::weapons::{self, WEAPONS, WeaponClass};
 use crate::world::*;
 
-const SOUNDS: &str = "/var/mnt/980nvme/GTA_Linux/incoming-win/bgs-better-gun-sounds/plugins/BGS - Better Gun Sounds/sounds";
+/// The release archive's sound pack (not tracked); unpack it here before testing.
+const SOUNDS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/sounds/default");
 const PISTOL: u32 = 0x362C_337E;
+
+/// `None` on a clean clone, where tests that need the sound pack return early.
+fn require_sounds_dir() -> Option<PathBuf> {
+    let dir = PathBuf::from(SOUNDS);
+    if dir.is_dir() {
+        Some(dir)
+    } else {
+        eprintln!("skipped: no sound pack at {SOUNDS}");
+        None
+    }
+}
 
 fn bank() -> &'static AssetBank {
     static BANK: OnceLock<AssetBank> = OnceLock::new();
@@ -114,6 +126,7 @@ fn onset(frames: &[[f32; 2]], channel: usize) -> usize {
 
 #[test]
 fn real_packs_load() {
+    let Some(_) = require_sounds_dir() else { return };
     let bank = bank();
     assert_eq!(bank.len(), 14);
     let mut own_tails = 0;
@@ -134,6 +147,7 @@ fn real_packs_load() {
 
 #[test]
 fn distance_reduces_level_and_treble() {
+    let Some(_) = require_sounds_dir() else { return };
     let cfg = BgsConfig::default();
     let results: Vec<(f64, f64)> = [5.0, 30.0, 100.0, 300.0, 500.0]
         .map(|d| {
@@ -153,6 +167,7 @@ fn distance_reduces_level_and_treble() {
 
 #[test]
 fn sound_travels_at_343_mps() {
+    let Some(_) = require_sounds_dir() else { return };
     let cfg = BgsConfig::default();
     assert_eq!(delay_samples(171.5), 24_000);
     let out = render_shot(&cfg, shot_at(Vec3::new(0.0, 171.5, 0.0)), &outdoor());
@@ -181,6 +196,7 @@ fn sound_travels_at_343_mps() {
 
 #[test]
 fn binaural_cues_follow_the_shooter() {
+    let Some(_) = require_sounds_dir() else { return };
     let cfg = BgsConfig::default();
     for (x, near, far) in [(-20.0, 0, 1), (20.0, 1, 0)] {
         let out = render_shot(&cfg, shot_at(Vec3::new(x, 0.0, 0.0)), &outdoor());
@@ -201,6 +217,7 @@ fn binaural_cues_follow_the_shooter() {
 
 #[test]
 fn own_shots_stay_centred_over_the_shoulder() {
+    let Some(_) = require_sounds_dir() else { return };
     let mut cfg = BgsConfig::default();
     // Direct blast only.
     for param in [Param::Echo, Param::GroundEcho, Param::Reverb, Param::Tail, Param::Distant] {
@@ -223,6 +240,7 @@ fn own_shots_stay_centred_over_the_shoulder() {
 
 #[test]
 fn walls_muffle_and_rooms_reverberate() {
+    let Some(_) = require_sounds_dir() else { return };
     let cfg = BgsConfig::default();
     let shot = shot_at(Vec3::new(0.0, 20.0, 0.0));
     let clear = render_shot(&cfg, shot, &outdoor());
@@ -258,6 +276,7 @@ impl RayProbe for Counting {
 
 #[test]
 fn acoustics_cache_reuses_cells() {
+    let Some(_) = require_sounds_dir() else { return };
     let mut core = Core { assets: AssetBank::load(Path::new(SOUNDS), "default").ok(), ..Core::default() };
     let mut probe = Counting(0);
     let listener = Listener::default();
@@ -277,6 +296,7 @@ fn acoustics_cache_reuses_cells() {
 // Pistols are not: their suppressed blast is about as loud as the unsuppressed one.
 #[test]
 fn suppressed_rifle_is_quieter() {
+    let Some(_) = require_sounds_dir() else { return };
     let cfg = BgsConfig::default();
     let rifle = WEAPONS.iter().find(|w| w.pack_key == "rifle_A").unwrap().weapon_hash;
     let [a, b] = [false, true].map(|suppressed| {
@@ -346,6 +366,7 @@ fn weapon_table_is_complete() {
 
 #[test]
 fn limiter_survives_stress() {
+    let Some(_) = require_sounds_dir() else { return };
     let mut cfg = BgsConfig::default();
     for (key, value) in [("volume", "2"), ("bass_db", "12"), ("shot", "3"), ("stereo_width", "2"), ("ear_ringing", "1")] {
         assert!(cfg.apply(key, value));
@@ -446,6 +467,7 @@ fn full_auto_triggers_every_round() {
 
 #[test]
 fn early_reflections_stay_quiet() {
+    let Some(_) = require_sounds_dir() else { return };
     let env = solve(&scene(64, &[(1, 20.0, 1e3, 0)]), 0);
     assert!(solve(&room(1.0), 0).mirrors.iter().all(|m| m.gain <= 1.0));
     assert!(!env.mirrors.is_empty());
@@ -467,6 +489,7 @@ fn early_reflections_stay_quiet() {
 
 #[test]
 fn distant_echoes_survive_a_muted_tail() {
+    let Some(_) = require_sounds_dir() else { return };
     let render_with = |distant: &str| {
         let mut cfg = BgsConfig::default();
         assert!(cfg.apply("tail", "0.0") && cfg.apply("distant", distant));
@@ -484,6 +507,7 @@ fn window_rms(tail: &[[f32; 2]]) -> f64 {
 
 #[test]
 fn levels_scale_shots_while_tails_are_rms_normalized() {
+    let Some(_) = require_sounds_dir() else { return };
     let root = scratch("tail-level");
     for entry in std::fs::read_dir(SOUNDS).unwrap().flatten() {
         if entry.path().is_file() {
@@ -530,6 +554,7 @@ fn scratch(name: &str) -> std::path::PathBuf {
 
 #[test]
 fn packs_enumerate_and_swap_live() {
+    let Some(_) = require_sounds_dir() else { return };
     let root = scratch("packs");
     for pack in ["default", "quiet"] {
         std::fs::create_dir(root.join(pack)).unwrap();
@@ -582,6 +607,7 @@ fn overrides_template_and_menu_precedence() {
 
 #[test]
 fn feeder_stays_near_the_target_latency() {
+    let Some(_) = require_sounds_dir() else { return };
     let mut engine = DspEngine::default();
     let queued = std::cell::Cell::new(0);
     let write = |block: &[f32]| {
@@ -600,6 +626,7 @@ fn feeder_stays_near_the_target_latency() {
 
 #[test]
 fn feeder_delivers_commands_without_blocking_the_sender() {
+    let Some(_) = require_sounds_dir() else { return };
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::sync::{Arc, mpsc};
     use std::time::{Duration, Instant};
@@ -870,6 +897,7 @@ fn ped_scan_stops_at_the_live_count() {
 
 #[test]
 fn feeder_keeps_what_the_stream_refused() {
+    let Some(_) = require_sounds_dir() else { return };
     use std::cell::RefCell;
 
     use crate::feeder::{Residual, TARGET_FRAMES, fill};
@@ -913,6 +941,7 @@ fn camera_rotation_may_be_all_zeros() {
 
 #[test]
 fn blasts_survive_voice_stealing() {
+    let Some(_) = require_sounds_dir() else { return };
     let cfg = BgsConfig::default();
     let pack = bank().pack("pistol_A").unwrap();
     // The only audible voice: a blast without tail or ground bounce.
@@ -942,6 +971,7 @@ fn blasts_survive_voice_stealing() {
 
 #[test]
 fn zeroed_echo_and_tail_take_no_voices() {
+    let Some(_) = require_sounds_dir() else { return };
     let env = solve(&room(5.0), 0);
     let mut cfg = BgsConfig::default();
     for param in [Param::Echo, Param::Tail, Param::Distant, Param::GroundEcho] {
@@ -981,6 +1011,7 @@ fn hostile_numbers_are_harmless() {
 
 #[test]
 fn reverb_hears_input_late_in_a_long_block() {
+    let Some(_) = require_sounds_dir() else { return };
     let env = solve(&room(5.0), 7);
     let mut cfg = BgsConfig::default();
     cfg.set(Param::Tail, 0.0);
@@ -1002,6 +1033,7 @@ fn reverb_hears_input_late_in_a_long_block() {
 
 #[test]
 fn exhausted_ray_budget_skips_the_probe() {
+    let Some(_) = require_sounds_dir() else { return };
     let mut core = Core { assets: AssetBank::load(Path::new(SOUNDS), "default").ok(), ..Core::default() };
     let mut probe = Counting(0);
     let listener = Listener::default();
@@ -1078,6 +1110,7 @@ fn bullet_array_is_read_defensively() {
 
 #[test]
 fn outdoor_shot_has_audible_tail_and_echo() {
+    let Some(_) = require_sounds_dir() else { return };
     let shot = ShotEvent { mine: true, ..shot_at(Vec3::new(0.0, 2.0, 0.0)) };
     let out = render_shot(&BgsConfig::default(), shot, &outdoor());
     let rms = |from_ms: usize, to_ms: usize| {
@@ -1113,6 +1146,7 @@ fn below(x: &[f32], cutoff_hz: f32) -> f32 {
 
 #[test]
 fn body_envelope_lifts_the_shot() {
+    let Some(_) = require_sounds_dir() else { return };
     let clip = &bank().pack("rifle_A").unwrap().shots[0];
     let shaped = flat_shape(&[]);
     let lift = rms(&shaped[480..3_840]) / rms(&clip[480..3_840]);
@@ -1121,6 +1155,7 @@ fn body_envelope_lifts_the_shot() {
 
 #[test]
 fn punch_thickens_and_thump_adds_bass() {
+    let Some(_) = require_sounds_dir() else { return };
     let density = |x: &[f32]| rms(x) / x.iter().fold(0.0_f32, |m, x| m.max(x.abs()));
     let (dry, punched) = (flat_shape(&[]), flat_shape(&[(Param::Punch, 0.5)]));
     assert!(rms(&punched) > 1.3 * rms(&dry) && density(&punched) > density(&dry));
@@ -1157,6 +1192,7 @@ fn soft_clip_is_linear_then_bounded() {
 
 #[test]
 fn close_shots_are_loud_and_distance_still_counts() {
+    let Some(_) = require_sounds_dir() else { return };
     // The faithful profile attenuates after its first clipper, so these bounds are Enhanced's.
     let mut cfg = BgsConfig::default();
     cfg.set(Param::AcousticProfile, 1.0);
@@ -1245,6 +1281,7 @@ fn outdoor_room_and_alley_differ() {
 
 #[test]
 fn player_shots_probe_once_per_cell_and_ttl() {
+    let Some(_) = require_sounds_dir() else { return };
     let mut core = Core { assets: AssetBank::load(Path::new(SOUNDS), "default").ok(), ..Core::default() };
     let mut probe = Counting(0);
     let shot = ShotEvent { mine: true, ..shot_at(Vec3::new(0.5, 0.5, 0.5)) };
@@ -1296,6 +1333,7 @@ fn pistol_shape(cfg: &BgsConfig, suppressed: bool) -> Vec<f32> {
 
 #[test]
 fn pistol_body_blooms_and_snaps() {
+    let Some(_) = require_sounds_dir() else { return };
     let cfg = BgsConfig::default();
     let clip = &bank().pack("pistol_A").unwrap().shots[0];
     let body = |x: &[f32]| rms(&x[480..4_320]);
@@ -1370,6 +1408,7 @@ fn limiter_engages_above_threshold_and_releases() {
 
 #[test]
 fn every_pack_is_finite_under_hostile_inputs() {
+    let Some(_) = require_sounds_dir() else { return };
     let cfg = BgsConfig::default();
     let env = solve(&room(3.0), 1);
     for weapon in &WEAPONS {
@@ -1387,6 +1426,7 @@ fn every_pack_is_finite_under_hostile_inputs() {
 
 #[test]
 fn triggering_stays_real_time() {
+    let Some(_) = require_sounds_dir() else { return };
     let cfg = BgsConfig::default();
     let env = solve(&room(5.0), 7);
     for key in ["smg_A", "sniper_A"] {
@@ -1407,7 +1447,7 @@ fn triggering_stays_real_time() {
     }
 }
 
-const RENDERS: &str = "/var/home/mr.toucann/.gemini/antigravity/brain/f76825d6-bd87-4923-baef-7323f5f8ec35/scratch/bgs_renders";
+const RENDERS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/target/bgs_renders");
 
 fn write_wav(path: &Path, frames: &[[f32; 2]]) {
     let data = (frames.len() * 4) as u32;
@@ -1446,6 +1486,7 @@ fn hf_ratio(frames: &[[f32; 2]]) -> f64 {
 #[test]
 #[ignore = "writes WAVs and times the release build"]
 fn offline_acoustic_audit() {
+    let Some(_) = require_sounds_dir() else { return };
     let assets = AssetBank::load(Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/sounds")), "default").unwrap();
     let cfg = BgsConfig::default();
     let indoor = solve(&room(5.0), 7);
@@ -1524,6 +1565,7 @@ fn offline_acoustic_audit() {
 
 #[test]
 fn every_class_renders_suppressed_and_unsuppressed_in_both_profiles() {
+    let Some(_) = require_sounds_dir() else { return };
     for profile in [0.0, 1.0] {
         let mut cfg = BgsConfig::default();
         cfg.set(Param::AcousticProfile, profile);
@@ -1565,6 +1607,7 @@ fn every_class_renders_suppressed_and_unsuppressed_in_both_profiles() {
 
 #[test]
 fn suppressed_voice_volume_scales_blast_and_tail_linearly() {
+    let Some(_) = require_sounds_dir() else { return };
     let pistol = |volume: &str, suppressed: bool| {
         let mut cfg = BgsConfig::default();
         assert!(cfg.apply("suppressed_volume", volume));
@@ -1585,6 +1628,7 @@ fn suppressed_voice_volume_scales_blast_and_tail_linearly() {
 
 #[test]
 fn pistol_overrides_stay_on_unsuppressed_pistols() {
+    let Some(_) = require_sounds_dir() else { return };
     let mut changed = BgsConfig::default();
     for key in ["thump_pistol", "treble_pistol", "snap_pistol"] {
         assert!(changed.apply(key, "0"));
@@ -1601,6 +1645,7 @@ fn pistol_overrides_stay_on_unsuppressed_pistols() {
 
 #[test]
 fn suppressed_body_only_colours_handguns_and_smgs() {
+    let Some(_) = require_sounds_dir() else { return };
     for class in WeaponClass::ALL {
         let clip = &bank().pack(class.default_pack()).unwrap().shots[0];
         let shape = |body: &str| {
@@ -1638,6 +1683,7 @@ fn duck_curve(cfg: &BgsConfig, shot: ShotEvent, env: &EnvironmentProfile) -> Vec
 
 #[test]
 fn close_shots_duck_the_mix_and_recover() {
+    let Some(_) = require_sounds_dir() else { return };
     let mine = ShotEvent { mine: true, ..shot_at(Vec3::new(0.0, 1.0, 0.0)) };
     let indoor_env = solve(&room(3.0), 1);
     assert!(indoor_env.indoor);
@@ -1747,6 +1793,7 @@ fn boom_energy(frames: &[[f32; 2]]) -> f64 {
 
 #[test]
 fn vehicle_cabin_booms_own_shots_and_muffles_others() {
+    let Some(_) = require_sounds_dir() else { return };
     let cfg = BgsConfig::default();
     let render = |mine, cabin_seal, cfg: &BgsConfig| {
         let shot = ShotEvent { mine, cabin_seal, ..shot_at(Vec3::new(0.0, 6.0, 0.0)) };
@@ -1774,6 +1821,7 @@ fn crossings(x: &[f32], n: usize) -> f64 {
 
 #[test]
 fn slow_motion_stretches_and_lowers_shot_and_tail() {
+    let Some(_) = require_sounds_dir() else { return };
     assert_eq!(sanitize_time_scale(f32::NAN), 1.0);
     assert_eq!(sanitize_time_scale(0.0), 1.0);
     assert_eq!(sanitize_time_scale(0.01), 0.25);
@@ -1823,6 +1871,7 @@ fn slow_motion_stretches_and_lowers_shot_and_tail() {
 
 #[test]
 fn mechanical_action_follows_the_blast_and_scales() {
+    let Some(_) = require_sounds_dir() else { return };
     use crate::dsp::shape::add_action;
     for class in WeaponClass::ALL {
         let act = |suppressed, amount, ts| {
@@ -1991,6 +2040,7 @@ fn impact_from_vanished_bullets_is_deduped_and_capped() {
 
 #[test]
 fn ducking_recovers_smoothly_after_the_audio_ends() {
+    let Some(_) = require_sounds_dir() else { return };
     let mut cfg = BgsConfig::default();
     cfg.set(Param::Reverb, 0.0);
     cfg.set(Param::Tail, 0.0);
@@ -2037,6 +2087,7 @@ fn flyby_subsonic_past_whoosh_range_is_rejected() {
 
 #[test]
 fn cabin_boom_does_not_inflate_exterior_sound() {
+    let Some(_) = require_sounds_dir() else { return };
     let mut cfg = BgsConfig::default();
     cfg.set(Param::Tail, 0.0);
     cfg.set(Param::Distant, 0.0);

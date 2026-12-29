@@ -1,0 +1,15 @@
+Third-party credits
+
+BGS - Better Gun Sounds
+  https://github.com/Kepyyy/BGS-Better-Gun-Sounds
+  MIT License, Copyright (c) 2026 Kepyyy
+  Original Windows mod concept and design.
+
+The Free Firearm Sound Library
+  Ben Jaszczak, Brian Nelson, Kevin Heras, Matthew Nanney
+  CC0 / Public Domain
+  Default sound pack WAVs distributed in the release archive.
+
+pengvin-mod (sdk/pengvin-mod/)
+  MIT License, Copyright (c) 2026 PengVIn contributors
+  Full license in sdk/pengvin-mod/LICENSE.

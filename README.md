@@ -1,6 +1,6 @@
 # BGS - Better Gun Sounds (PengVIn Linux Port)
 
-Native Linux (`.so`, PengVIn ABI v1.2+ — works on Stable & Nightly) clean-room port of **BGS - Better Gun Sounds** for GTA VI on Linux / PengVIn, faithfully implementing the original Windows `.asi`'s acoustic synthesis pipeline plus targeted physics and PengVIn improvements.
+Native Linux (`.so`, PengVIn ABI v1.2+ — works on Stable & Nightly) clean-room port of **BGS - Better Gun Sounds** for the title on Linux / PengVIn, faithfully implementing the original Windows `.asi`'s acoustic synthesis pipeline plus targeted physics and PengVIn improvements.
 
 > **Credits:**
 > - Original Windows **BGS - Better Gun Sounds** mod by **Kepyyy** ([github.com/Kepyyy/BGS-Better-Gun-Sounds](https://github.com/Kepyyy/BGS-Better-Gun-Sounds), [gta6-mods.fr/en/bgs-better-gun-sounds](https://gta6-mods.fr/en/bgs-better-gun-sounds/)).
@@ -27,9 +27,11 @@ Native Linux (`.so`, PengVIn ABI v1.2+ — works on Stable & Nightly) clean-room
    - Adjust sliders or switch custom `sounds/<pack>/` folders under **Pause → Settings → PengVIn → Mods**.
 
 ## Building from Source
-Requires Rust (`edition = "2024"`) and the `pengvin-mod` crate from [PengVIn](https://pengvin.org):
+Requires Rust 1.100.1 (pinned in `rust-toolchain.toml`). The [PengVIn](https://pengvin.org) `pengvin-mod` SDK is vendored in `sdk/pengvin-mod/` (MIT), so no other checkout is needed:
 ```bash
-cargo test
-cargo build --release
+cargo test --release --locked
+cargo build --release --locked
 ```
+The tests read the sound pack, which is not tracked in git: copy `sounds/default/` from the release archive into the checkout first. Building needs no sounds.
+Gunshot muting, NPC shots and bullet effects require title build 1.0.2.1; on other builds they stay off.
 Copy `target/release/libbgs_better_gun_sounds.so` and `mod.toml` into `~/.local/share/PengVIn/mods/bgs-better-gun-sounds/`.
