@@ -1,6 +1,6 @@
-# BGS - Better Gun Sounds (PengVIn Linux Port)
+# Toucan's Better Gun Sounds
 
-Native Linux (`.so`, PengVIn ABI v1.2+ — works on Stable & Nightly) clean-room port of **BGS - Better Gun Sounds** for the title on Linux / PengVIn, faithfully implementing the original Windows `.asi`'s acoustic synthesis pipeline plus targeted physics and PengVIn improvements.
+Native Linux (`.so`, PengVIn ABI v1.2+ — works on Stable & Nightly) clean-room port of **BGS - Better Gun Sounds** for Linux / PengVIn, faithfully implementing the original Windows `.asi`'s acoustic synthesis pipeline plus targeted physics and PengVIn improvements.
 
 > **Credits:**
 > - Original Windows **BGS - Better Gun Sounds** mod by **Kepyyy** ([github.com/Kepyyy/BGS-Better-Gun-Sounds](https://github.com/Kepyyy/BGS-Better-Gun-Sounds), [gta6-mods.fr/en/bgs-better-gun-sounds](https://gta6-mods.fr/en/bgs-better-gun-sounds/)).
@@ -22,7 +22,7 @@ Native Linux (`.so`, PengVIn ABI v1.2+ — works on Stable & Nightly) clean-room
 
 ## Installation
 1. Download `bgs-better-gun-sounds-pengvin-linux.zip` (all-in-one: includes the compiled `.so`, `mod.toml`, and the CC0 `sounds/default/` pack) and extract `bgs-better-gun-sounds/` into `~/.local/share/PengVIn/mods/`.
-2. Enable **BGS - Better Gun Sounds (Enhanced)** in PengVIn and launch Story Mode.
+2. Enable **Toucan's Better Gun Sounds** in PengVIn and launch Story Mode.
    - Press **`End`** in-game to A/B toggle between BGS and base-game audio.
    - Adjust sliders or switch custom `sounds/<pack>/` folders under **Pause → Settings → PengVIn → Mods**.
 
