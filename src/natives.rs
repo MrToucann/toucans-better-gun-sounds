@@ -55,7 +55,11 @@ pub fn compute_cabin_seal(
     if !in_vehicle || !has_roof || is_open_model || (is_convertible && roof_state == 2) {
         return 0.0;
     }
-    let roof = if is_convertible && matches!(roof_state, 1 | 3) { 0.4 } else { 1.0 };
+    let roof = if is_convertible && matches!(roof_state, 1 | 3) {
+        0.4
+    } else {
+        1.0
+    };
     let broken = windows_intact.iter().filter(|&&w| !w).count() as f32;
     // A door counts fully from half open.
     let open: f32 = door_angles
@@ -101,7 +105,15 @@ fn cabin_seal_of(natives: Natives, ped: [u64; 2]) -> f32 {
             .map_or(0.0, |r| f32::from_bits(r[0] as u32))
     });
     let has_roof = flag(natives, DOES_VEHICLE_HAVE_ROOF, &veh);
-    compute_cabin_seal(true, has_roof, open, convertible, roof_state, windows, doors)
+    compute_cabin_seal(
+        true,
+        has_roof,
+        open,
+        convertible,
+        roof_state,
+        windows,
+        doors,
+    )
 }
 
 /// The player's cabin state, polled at 4 Hz and eased between polls.
@@ -155,11 +167,20 @@ pub const ALL: [(&str, u64); 28] = [
     ("GET_VEHICLE_PED_IS_USING", GET_VEHICLE_PED_IS_USING),
     ("IS_PED_SWIMMING_UNDER_WATER", IS_PED_SWIMMING_UNDER_WATER),
     ("GET_CURRENT_PED_WEAPON", GET_CURRENT_PED_WEAPON),
-    ("_IS_PED_CURRENT_WEAPON_SILENCED", IS_PED_CURRENT_WEAPON_SILENCED),
+    (
+        "_IS_PED_CURRENT_WEAPON_SILENCED",
+        IS_PED_CURRENT_WEAPON_SILENCED,
+    ),
     ("GET_INTERIOR_FROM_ENTITY", GET_INTERIOR_FROM_ENTITY),
     ("START_SHAPE_TEST_LOS_PROBE", START_LOS_PROBE),
-    ("START_EXPENSIVE_SYNCHRONOUS_SHAPE_TEST_LOS_PROBE", START_SYNC_LOS_PROBE),
-    ("GET_SHAPE_TEST_RESULT_INCLUDING_MATERIAL", GET_SHAPE_TEST_RESULT_MATERIAL),
+    (
+        "START_EXPENSIVE_SYNCHRONOUS_SHAPE_TEST_LOS_PROBE",
+        START_SYNC_LOS_PROBE,
+    ),
+    (
+        "GET_SHAPE_TEST_RESULT_INCLUDING_MATERIAL",
+        GET_SHAPE_TEST_RESULT_MATERIAL,
+    ),
 ];
 
 /// What one tick sees of the player and camera.
@@ -183,11 +204,18 @@ pub struct Snapshot {
 /// Reports missing natives once.
 pub fn report(host: Host) {
     let natives = host.natives();
-    let missing: Vec<&str> =
-        ALL.iter().filter(|(_, h)| !natives.exists(*h)).map(|(n, _)| *n).collect();
+    let missing: Vec<&str> = ALL
+        .iter()
+        .filter(|(_, h)| !natives.exists(*h))
+        .map(|(n, _)| *n)
+        .collect();
     host.log(
         LogLevel::Info,
-        &format!("resolved {}/{} natives (missing: {missing:?})", ALL.len() - missing.len(), ALL.len()),
+        &format!(
+            "resolved {}/{} natives (missing: {missing:?})",
+            ALL.len() - missing.len(),
+            ALL.len()
+        ),
     );
 }
 
@@ -204,7 +232,10 @@ fn truthy(natives: Natives, hash: u64, ped: [u64; 2]) -> bool {
 }
 
 pub fn pack_vec(v: Vec3) -> [u64; 2] {
-    [u64::from(v.x.to_bits()) | u64::from(v.y.to_bits()) << 32, u64::from(v.z.to_bits())]
+    [
+        u64::from(v.x.to_bits()) | u64::from(v.y.to_bits()) << 32,
+        u64::from(v.z.to_bits()),
+    ]
 }
 
 pub fn unpack_vec(r: [u64; 2]) -> Option<Vec3> {
@@ -245,7 +276,9 @@ pub fn interior(natives: Natives, ped: [u64; 2]) -> i32 {
 pub fn bullet_impact_near(natives: Natives, center: Vec3, radius: f32) -> bool {
     let cell = |v: f32| u64::from(v.to_bits());
     let args = [cell(center.x), cell(center.y), cell(center.z), cell(radius)];
-    args[..3].iter().all(|&a| f32::from_bits(a as u32).is_finite())
+    args[..3]
+        .iter()
+        .all(|&a| f32::from_bits(a as u32).is_finite())
         && flag(natives, HAS_BULLET_IMPACTED_IN_AREA, &args)
 }
 
@@ -256,7 +289,11 @@ pub fn weapon_hash(natives: Natives, ped: [u64; 2]) -> u32 {
     let armed = call::<1>(natives, GET_CURRENT_PED_WEAPON, &[ped[0], ped[1], out, 0])
         .is_some_and(|r| r[0] & 0xFF != 0);
     // SAFETY: the native wrote through `out`; read it back after the call.
-    if armed { (unsafe { std::ptr::read_volatile(&raw const weapon) }) as u32 } else { 0 }
+    if armed {
+        (unsafe { std::ptr::read_volatile(&raw const weapon) }) as u32
+    } else {
+        0
+    }
 }
 
 /// Whether the equipped weapon is a firearm; None without the native.
@@ -280,7 +317,10 @@ pub fn snapshot(natives: Natives) -> Option<Snapshot> {
     Some(Snapshot {
         ped,
         listener,
-        yaw_rad: yaw_deg.filter(|y| y.is_finite()).unwrap_or(0.0).to_radians(),
+        yaw_rad: yaw_deg
+            .filter(|y| y.is_finite())
+            .unwrap_or(0.0)
+            .to_radians(),
         position,
         weapon_hash: weapon_hash(natives, ped),
         armed_with_gun: is_armed_with_gun(natives, ped),
@@ -319,8 +359,7 @@ impl NativeProbe {
             return None;
         }
         let mut out = [Cell::default(); 5];
-        let [hit, end, normal, material, entity] =
-            out.each_mut().map(|c| c.0.as_mut_ptr() as u64);
+        let [hit, end, normal, material, entity] = out.each_mut().map(|c| c.0.as_mut_ptr() as u64);
         let status = call::<1>(
             self.natives,
             GET_SHAPE_TEST_RESULT_MATERIAL,
@@ -365,6 +404,10 @@ impl RayProbe for NativeProbe {
                 .ray(shooter, listener, SOLID)
                 .flatten()
                 .is_some_and(|hit| hit.point.distance(listener) > 1.0);
-        RayScene { origin: shooter, rays, blocked }
+        RayScene {
+            origin: shooter,
+            rays,
+            blocked,
+        }
     }
 }

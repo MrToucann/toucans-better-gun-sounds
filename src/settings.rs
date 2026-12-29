@@ -38,12 +38,36 @@ const SLIDERS: [(Param, &str, f64); 19] = [
 ];
 
 const TOGGLES: [(Param, &str, &str); 6] = [
-    (Param::VehicleAcoustics, "Vehicle acoustics", "Cabin boom and glass muffling in vehicles."),
-    (Param::SlowMoPitch, "Slow-mo pitch", "Stretch and deepen gunshots in slow motion."),
-    (Param::EarRinging, "Ear ringing", "A tone after close unsuppressed shots indoors."),
-    (Param::Enabled, "Enabled", "Off restores the base game's gun audio."),
-    (Param::NpcShots, "NPC shots", "Process gunfire from other characters."),
-    (Param::ShowText, "Show status text", "A small status line on screen."),
+    (
+        Param::VehicleAcoustics,
+        "Vehicle acoustics",
+        "Cabin boom and glass muffling in vehicles.",
+    ),
+    (
+        Param::SlowMoPitch,
+        "Slow-mo pitch",
+        "Stretch and deepen gunshots in slow motion.",
+    ),
+    (
+        Param::EarRinging,
+        "Ear ringing",
+        "A tone after close unsuppressed shots indoors.",
+    ),
+    (
+        Param::Enabled,
+        "Enabled",
+        "Off restores the base game's gun audio.",
+    ),
+    (
+        Param::NpcShots,
+        "NPC shots",
+        "Process gunfire from other characters.",
+    ),
+    (
+        Param::ShowText,
+        "Show status text",
+        "A small status line on screen.",
+    ),
 ];
 
 pub const OVERRIDES_TEMPLATE: &str = "\
@@ -138,7 +162,11 @@ unsafe extern "C" fn on_reset(user: usize, _id: ConfigId) {
     }));
 }
 
-pub fn register(host: Host, requests: &Requests, packs: Vec<String>) -> Result<SettingsIds, String> {
+pub fn register(
+    host: Host,
+    requests: &Requests,
+    packs: Vec<String>,
+) -> Result<SettingsIds, String> {
     let cfg = host.config();
     let user = std::ptr::from_ref(requests) as usize;
     let fail = |key: &str| format!("failed to register '{key}'");
@@ -154,31 +182,85 @@ pub fn register(host: Host, requests: &Requests, packs: Vec<String>) -> Result<S
     for (param, label, step) in SLIDERS {
         let (_, key, default, min, max) = PARAMS[param as usize];
         let id = cfg
-            .register_float(key, label, "", default.into(), min.into(), max.into(), step, None, 0)
+            .register_float(
+                key,
+                label,
+                "",
+                default.into(),
+                min.into(),
+                max.into(),
+                step,
+                None,
+                0,
+            )
             .ok_or_else(|| fail(key))?;
         params.push((param, id, false));
     }
     let pistol = cfg
-        .register_float("pistol_level", "Pistol level", "Level of pistols only.", PISTOL_LEVEL, 0.0, 3.0, 0.05, None, 0)
+        .register_float(
+            "pistol_level",
+            "Pistol level",
+            "Level of pistols only.",
+            PISTOL_LEVEL,
+            0.0,
+            3.0,
+            0.05,
+            None,
+            0,
+        )
         .ok_or_else(|| fail("pistol_level"))?;
     let options: Vec<&str> = packs.iter().map(String::as_str).collect();
     let pack = cfg
-        .register_choice("sound_pack", "Sound pack", "A folder under sounds/.", &options, 0, None, 0)
+        .register_choice(
+            "sound_pack",
+            "Sound pack",
+            "A folder under sounds/.",
+            &options,
+            0,
+            None,
+            0,
+        )
         .ok_or_else(|| fail("sound_pack"))?;
     let profile = cfg
-        .register_choice("acoustic_profile", "Acoustic profile", "Master bus: the original BGS punch, or more headroom.", &PROFILES, 0, None, 0)
+        .register_choice(
+            "acoustic_profile",
+            "Acoustic profile",
+            "Master bus: the original BGS punch, or more headroom.",
+            &PROFILES,
+            0,
+            None,
+            0,
+        )
         .ok_or_else(|| fail("acoustic_profile"))?;
-    cfg.register_button("reload_overrides", "Reload Overrides", "Re-reads overrides.ini.", on_reload, user)
-        .ok_or_else(|| fail("reload_overrides"))?;
-    cfg.register_button("reset_defaults", "Reset Defaults", "Restores every setting.", on_reset, user)
-        .ok_or_else(|| fail("reset_defaults"))?;
+    cfg.register_button(
+        "reload_overrides",
+        "Reload Overrides",
+        "Re-reads overrides.ini.",
+        on_reload,
+        user,
+    )
+    .ok_or_else(|| fail("reload_overrides"))?;
+    cfg.register_button(
+        "reset_defaults",
+        "Reset Defaults",
+        "Restores every setting.",
+        on_reset,
+        user,
+    )
+    .ok_or_else(|| fail("reset_defaults"))?;
     host.actions()
         .action("bgs_ab_toggle", "Toggle BGS / base gun audio")
         .description("A/B compare with the base game.")
         .default_key(KeyChord::key(VK_END))
         .on_trigger(on_toggle, user)
         .ok_or_else(|| fail("bgs_ab_toggle"))?;
-    Ok(SettingsIds { params, pistol, pack, profile, packs })
+    Ok(SettingsIds {
+        params,
+        pistol,
+        pack,
+        profile,
+        packs,
+    })
 }
 
 impl SettingsIds {

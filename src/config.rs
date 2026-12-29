@@ -112,7 +112,10 @@ fn parse_value(text: &str) -> Option<f32> {
 
 /// Pack names become directory names, so path syntax is rejected.
 pub(crate) fn valid_name(name: &str) -> bool {
-    !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+    !name.is_empty()
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
 }
 
 impl BgsConfig {
@@ -175,12 +178,15 @@ impl BgsConfig {
         }
         // `<param>_weapon_<hex>`
         if let Some((name, hex)) = key.split_once("_weapon_") {
-            let (Some(&(param, _, _, min, max)), Ok(hash)) =
-                (spec(name), u32::from_str_radix(hex.trim_start_matches("0x"), 16))
-            else {
+            let (Some(&(param, _, _, min, max)), Ok(hash)) = (
+                spec(name),
+                u32::from_str_radix(hex.trim_start_matches("0x"), 16),
+            ) else {
                 return false;
             };
-            self.overrides.weapon.insert((hash, param), number.clamp(min, max));
+            self.overrides
+                .weapon
+                .insert((hash, param), number.clamp(min, max));
             return true;
         }
         // `<param>_<class>`
@@ -191,7 +197,9 @@ impl BgsConfig {
         else {
             return false;
         };
-        self.overrides.class.insert((class, param), number.clamp(min, max));
+        self.overrides
+            .class
+            .insert((class, param), number.clamp(min, max));
         true
     }
 

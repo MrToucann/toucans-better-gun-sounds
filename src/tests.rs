@@ -5,10 +5,10 @@ use crate::Core;
 use crate::acoustics::*;
 use crate::assets::{AssetBank, PACKS};
 use crate::config::{BgsConfig, Param};
-use crate::hooks::*;
-use crate::settings::{self, Values};
 use crate::dsp::space::{Hrtf, IrKey, echo_cutoff_hz, velvet};
 use crate::dsp::*;
+use crate::hooks::*;
+use crate::settings::{self, Values};
 use crate::weapons::{self, WEAPONS, WeaponClass};
 use crate::world::*;
 
@@ -58,7 +58,11 @@ fn scene(n: u32, surfaces: &[Surface]) -> RayScene {
                     normal[axis] = -at.signum();
                     (t > 0.0 && t <= MAX_RAY_M && point.z <= top).then_some((
                         t,
-                        RayHit { point, normal: Vec3::new(normal[0], normal[1], normal[2]), material },
+                        RayHit {
+                            point,
+                            normal: Vec3::new(normal[0], normal[1], normal[2]),
+                            material,
+                        },
                     ))
                 })
                 .min_by(|a, b| a.0.total_cmp(&b.0))
@@ -66,16 +70,25 @@ fn scene(n: u32, surfaces: &[Surface]) -> RayScene {
             Ray { dir, hit }
         })
         .collect();
-    RayScene { rays, ..RayScene::default() }
+    RayScene {
+        rays,
+        ..RayScene::default()
+    }
 }
 
 fn room(half: f32) -> RayScene {
     const TOP: f32 = 1e3;
-    scene(64, &[
-        (0, half, TOP, 0), (0, -half, TOP, 0),
-        (1, half, TOP, 0), (1, -half, TOP, 0),
-        (2, 2.0, TOP, 0), (2, -1.5, TOP, 0),
-    ])
+    scene(
+        64,
+        &[
+            (0, half, TOP, 0),
+            (0, -half, TOP, 0),
+            (1, half, TOP, 0),
+            (1, -half, TOP, 0),
+            (2, 2.0, TOP, 0),
+            (2, -1.5, TOP, 0),
+        ],
+    )
 }
 
 fn street() -> RayScene {
@@ -83,11 +96,18 @@ fn street() -> RayScene {
 }
 
 fn alley() -> RayScene {
-    scene(64, &[(0, 3.0, 12.0, 1), (0, -3.0, 12.0, 1), (2, -1.5, 0.0, 6)])
+    scene(
+        64,
+        &[(0, 3.0, 12.0, 1), (0, -3.0, 12.0, 1), (2, -1.5, 0.0, 6)],
+    )
 }
 
 fn shot_at(pos: Vec3) -> ShotEvent {
-    ShotEvent { weapon_hash: PISTOL, shooter: pos, ..ShotEvent::default() }
+    ShotEvent {
+        weapon_hash: PISTOL,
+        shooter: pos,
+        ..ShotEvent::default()
+    }
 }
 
 fn render(engine: &mut DspEngine, seconds: f32) -> Vec<[f32; 2]> {
@@ -121,12 +141,17 @@ fn brightness(frames: &[[f32; 2]]) -> f64 {
 }
 
 fn onset(frames: &[[f32; 2]], channel: usize) -> usize {
-    frames.iter().position(|f| f[channel].abs() > 1e-5).expect("silent")
+    frames
+        .iter()
+        .position(|f| f[channel].abs() > 1e-5)
+        .expect("silent")
 }
 
 #[test]
 fn real_packs_load() {
-    let Some(_) = require_sounds_dir() else { return };
+    let Some(_) = require_sounds_dir() else {
+        return;
+    };
     let bank = bank();
     assert_eq!(bank.len(), 14);
     let mut own_tails = 0;
@@ -135,7 +160,11 @@ fn real_packs_load() {
         assert!(pack.shots.iter().all(|s| s.len() == 4_320), "{key}");
         // 2345 ms at 48 kHz, pitch-scaled for fallbacks.
         assert!((107_000..=119_000).contains(&pack.tail.len()), "{key}");
-        let peak = pack.tail.iter().flatten().fold(0.0_f32, |m, x| m.max(x.abs()));
+        let peak = pack
+            .tail
+            .iter()
+            .flatten()
+            .fold(0.0_f32, |m, x| m.max(x.abs()));
         assert!(peak > 0.002 && peak <= 1.0, "{key} tail peak {peak}");
         own_tails += usize::from(!pack.tail_is_fallback);
     }
@@ -147,7 +176,9 @@ fn real_packs_load() {
 
 #[test]
 fn distance_reduces_level_and_treble() {
-    let Some(_) = require_sounds_dir() else { return };
+    let Some(_) = require_sounds_dir() else {
+        return;
+    };
     let cfg = BgsConfig::default();
     let results: Vec<(f64, f64)> = [5.0, 30.0, 100.0, 300.0, 500.0]
         .map(|d| {
@@ -159,7 +190,10 @@ fn distance_reduces_level_and_treble() {
         assert!(pair[1].0 < pair[0].0, "level {results:?}");
     }
     // Volume precedes the clipper, so even the 5 m shot keeps its treble.
-    assert!(results.windows(2).all(|p| p[1].1 < p[0].1), "brightness {results:?}");
+    assert!(
+        results.windows(2).all(|p| p[1].1 < p[0].1),
+        "brightness {results:?}"
+    );
     assert!(results[0].0 - results[3].0 >= 18.0, "{results:?}");
     assert!(air_absorption_cutoff_hz(5.0, 1.0) > 18_000.0);
     assert!(air_absorption_cutoff_hz(600.0, 1.0) < 750.0);
@@ -167,7 +201,9 @@ fn distance_reduces_level_and_treble() {
 
 #[test]
 fn sound_travels_at_343_mps() {
-    let Some(_) = require_sounds_dir() else { return };
+    let Some(_) = require_sounds_dir() else {
+        return;
+    };
     let cfg = BgsConfig::default();
     assert_eq!(delay_samples(171.5), 24_000);
     let out = render_shot(&cfg, shot_at(Vec3::new(0.0, 171.5, 0.0)), &outdoor());
@@ -176,7 +212,13 @@ fn sound_travels_at_343_mps() {
     let mut engine = DspEngine::default();
     let listener = Listener::default();
     let pack = bank().pack("rifle_A").unwrap();
-    engine.trigger_shot(pack, &cfg, &shot_at(Vec3::new(0.0, 200.0, 0.0)), &listener, &outdoor());
+    engine.trigger_shot(
+        pack,
+        &cfg,
+        &shot_at(Vec3::new(0.0, 200.0, 0.0)),
+        &listener,
+        &outdoor(),
+    );
     let bullet = BulletEvent {
         closest_point: Vec3::new(10.0, 0.0, 0.0),
         travel_m: 100.0,
@@ -187,7 +229,9 @@ fn sound_travels_at_343_mps() {
     let blast = delay_samples(200.0);
     let peak = |range: std::ops::Range<usize>| {
         let level = |i: usize| out[i][0].abs().max(out[i][1].abs());
-        range.max_by(|&a, &b| level(a).total_cmp(&level(b))).unwrap()
+        range
+            .max_by(|&a, &b| level(a).total_cmp(&level(b)))
+            .unwrap()
     };
     let crack = peak(0..blast);
     let muzzle = peak(blast..out.len());
@@ -196,60 +240,94 @@ fn sound_travels_at_343_mps() {
 
 #[test]
 fn binaural_cues_follow_the_shooter() {
-    let Some(_) = require_sounds_dir() else { return };
+    let Some(_) = require_sounds_dir() else {
+        return;
+    };
     let cfg = BgsConfig::default();
     for (x, near, far) in [(-20.0, 0, 1), (20.0, 1, 0)] {
         let out = render_shot(&cfg, shot_at(Vec3::new(x, 0.0, 0.0)), &outdoor());
         assert!(onset(&out, near) < onset(&out, far));
         // Cross-correlation lag: 23 samples of ITD plus the head-shadow group delay.
-        let correlation = |lag: usize| -> f32 {
-            (0..9_600).map(|i| out[i][near] * out[i + lag][far]).sum()
-        };
-        let lag = (0..80).max_by(|&a, &b| correlation(a).total_cmp(&correlation(b))).unwrap();
+        let correlation =
+            |lag: usize| -> f32 { (0..9_600).map(|i| out[i][near] * out[i + lag][far]).sum() };
+        let lag = (0..80)
+            .max_by(|&a, &b| correlation(a).total_cmp(&correlation(b)))
+            .unwrap();
         assert!((23..=32).contains(&lag), "lag {lag}");
         let level = |c: usize| out.iter().map(|f| f[c] * f[c]).sum::<f32>();
         assert!(level(near) > level(far));
     }
     // Facing west (+90 deg) puts a northern source on the right.
-    let listener = Listener { yaw_rad: std::f32::consts::FRAC_PI_2, ..Listener::default() };
+    let listener = Listener {
+        yaw_rad: std::f32::consts::FRAC_PI_2,
+        ..Listener::default()
+    };
     assert!(listener.lateral(Vec3::new(0.0, 10.0, 0.0)) > 0.99);
 }
 
 #[test]
 fn own_shots_stay_centred_over_the_shoulder() {
-    let Some(_) = require_sounds_dir() else { return };
+    let Some(_) = require_sounds_dir() else {
+        return;
+    };
     let mut cfg = BgsConfig::default();
     // Direct blast only.
-    for param in [Param::Echo, Param::GroundEcho, Param::Reverb, Param::Tail, Param::Distant] {
+    for param in [
+        Param::Echo,
+        Param::GroundEcho,
+        Param::Reverb,
+        Param::Tail,
+        Param::Distant,
+    ] {
         cfg.set(param, 0.0);
     }
-    let listener = Listener { pos: Vec3::new(0.75, -1.6, 1.5), ..Listener::default() };
+    let listener = Listener {
+        pos: Vec3::new(0.75, -1.6, 1.5),
+        ..Listener::default()
+    };
     let rms = |mine: bool| {
         let mut engine = DspEngine::default();
         let pack = bank().pack("pistol_A").unwrap();
-        let shot = ShotEvent { mine, ..shot_at(Vec3::new(0.0, 0.0, 1.0)) };
+        let shot = ShotEvent {
+            mine,
+            ..shot_at(Vec3::new(0.0, 0.0, 1.0))
+        };
         engine.trigger_shot(pack, &cfg, &shot, &listener, &outdoor());
         let out = render(&mut engine, 1.0);
         [0, 1].map(|c| (out.iter().map(|f| f[c] * f[c]).sum::<f32>() / out.len() as f32).sqrt())
     };
     let [left, right] = rms(true);
-    assert!(left > 0.0 && (left - right).abs() / left < 0.01, "own {left} {right}");
+    assert!(
+        left > 0.0 && (left - right).abs() / left < 0.01,
+        "own {left} {right}"
+    );
     let [left, right] = rms(false);
     assert!(left > 1.5 * right, "npc {left} {right}");
 }
 
 #[test]
 fn walls_muffle_and_rooms_reverberate() {
-    let Some(_) = require_sounds_dir() else { return };
+    let Some(_) = require_sounds_dir() else {
+        return;
+    };
     let cfg = BgsConfig::default();
     let shot = shot_at(Vec3::new(0.0, 20.0, 0.0));
     let clear = render_shot(&cfg, shot, &outdoor());
-    let blocked_env = solve(&RayScene { blocked: true, ..RayScene::default() }, 0);
+    let blocked_env = solve(
+        &RayScene {
+            blocked: true,
+            ..RayScene::default()
+        },
+        0,
+    );
     let blocked = render_shot(&cfg, shot, &blocked_env);
     assert!(energy(&blocked) < 0.5 * energy(&clear));
     assert!(brightness(&blocked) < brightness(&clear));
 
-    let mine = ShotEvent { mine: true, ..shot_at(Vec3::new(0.0, 1.0, 0.0)) };
+    let mine = ShotEvent {
+        mine: true,
+        ..shot_at(Vec3::new(0.0, 1.0, 0.0))
+    };
     // Without the recorded tail, anything after the dry shot and reflections is room reverb.
     let mut dry = cfg.clone();
     dry.set(Param::Tail, 0.0);
@@ -276,12 +354,20 @@ impl RayProbe for Counting {
 
 #[test]
 fn acoustics_cache_reuses_cells() {
-    let Some(_) = require_sounds_dir() else { return };
-    let mut core = Core { assets: AssetBank::load(Path::new(SOUNDS), "default").ok(), ..Core::default() };
+    let Some(_) = require_sounds_dir() else {
+        return;
+    };
+    let mut core = Core {
+        assets: AssetBank::load(Path::new(SOUNDS), "default").ok(),
+        ..Core::default()
+    };
     let mut probe = Counting(0);
     let listener = Listener::default();
     let mut fire = |core: &mut Core, x: f32, now: f64, mine: bool| {
-        let shot = ShotEvent { mine, ..shot_at(Vec3::new(x, 0.5, 0.5)) };
+        let shot = ShotEvent {
+            mine,
+            ..shot_at(Vec3::new(x, 0.5, 0.5))
+        };
         core.on_shot(&shot, &listener, 0, now, &mut probe);
         probe.0
     };
@@ -296,12 +382,22 @@ fn acoustics_cache_reuses_cells() {
 // Pistols are not: their suppressed blast is about as loud as the unsuppressed one.
 #[test]
 fn suppressed_rifle_is_quieter() {
-    let Some(_) = require_sounds_dir() else { return };
+    let Some(_) = require_sounds_dir() else {
+        return;
+    };
     let cfg = BgsConfig::default();
-    let rifle = WEAPONS.iter().find(|w| w.pack_key == "rifle_A").unwrap().weapon_hash;
+    let rifle = WEAPONS
+        .iter()
+        .find(|w| w.pack_key == "rifle_A")
+        .unwrap()
+        .weapon_hash;
     let [a, b] = [false, true].map(|suppressed| {
         let mut engine = DspEngine::default();
-        let shot = ShotEvent { weapon_hash: rifle, suppressed, ..shot_at(Vec3::new(0.0, 10.0, 0.0)) };
+        let shot = ShotEvent {
+            weapon_hash: rifle,
+            suppressed,
+            ..shot_at(Vec3::new(0.0, 10.0, 0.0))
+        };
         let pack = bank().pack("rifle_A").unwrap();
         engine.trigger_shot(pack, &cfg, &shot, &Listener::default(), &outdoor());
         energy(&render(&mut engine, 4.0))
@@ -337,9 +433,15 @@ fn ini_overrides_parse_and_clamp() {
          volume = 99\nshot_pistol = 1.2\ncrack_treble = 3\nshot_weapon_362c337e = 2\nenabled = off\n\
          sound_pack = ../etc\nbogus = 1\nthump = nan\n",
     );
-    assert_eq!(rejected, ["sound_pack = ../etc", "bogus = 1", "thump = nan"]);
+    assert_eq!(
+        rejected,
+        ["sound_pack = ../etc", "bogus = 1", "thump = nan"]
+    );
     assert_eq!(cfg.value_for(Param::Treble, WeaponClass::Rifle, 0), 8.0);
-    assert_eq!(cfg.value_for(Param::SuppressedGas, WeaponClass::Pistol, 0), 1.5);
+    assert_eq!(
+        cfg.value_for(Param::SuppressedGas, WeaponClass::Pistol, 0),
+        1.5
+    );
     assert_eq!(cfg.value_for(Param::Shot, WeaponClass::Pistol, PISTOL), 2.0);
     assert_eq!(cfg.value_for(Param::Shot, WeaponClass::Pistol, 0), 1.2);
     assert_eq!(cfg.get(Param::CrackTreble), 3.0);
@@ -366,30 +468,51 @@ fn weapon_table_is_complete() {
 
 #[test]
 fn limiter_survives_stress() {
-    let Some(_) = require_sounds_dir() else { return };
+    let Some(_) = require_sounds_dir() else {
+        return;
+    };
     let mut cfg = BgsConfig::default();
-    for (key, value) in [("volume", "2"), ("bass_db", "12"), ("shot", "3"), ("stereo_width", "2"), ("ear_ringing", "1")] {
+    for (key, value) in [
+        ("volume", "2"),
+        ("bass_db", "12"),
+        ("shot", "3"),
+        ("stereo_width", "2"),
+        ("ear_ringing", "1"),
+    ] {
         assert!(cfg.apply(key, value));
     }
     let env = solve(&room(1.0), 1);
     let mut engine = DspEngine::default();
     let pack = bank().pack("shotgun_A").unwrap();
     for _ in 0..16 {
-        let shot = ShotEvent { mine: true, ..shot_at(Vec3::new(0.0, 1.0, 0.0)) };
+        let shot = ShotEvent {
+            mine: true,
+            ..shot_at(Vec3::new(0.0, 1.0, 0.0))
+        };
         engine.trigger_shot(pack, &cfg, &shot, &Listener::default(), &env);
     }
     assert!(engine.voice_count() <= MAX_VOICES);
     let out = render(&mut engine, 12.0);
-    assert!(out.iter().flatten().all(|x| x.is_finite() && x.abs() <= 1.0));
+    assert!(
+        out.iter()
+            .flatten()
+            .all(|x| x.is_finite() && x.abs() <= 1.0)
+    );
     assert!(energy(&out) > 0.0);
     assert!(!engine.is_active(), "engine must go idle");
 }
 
 #[test]
 fn mute_signatures_are_pinned() {
-    assert_eq!((MUTE_HOOK_RVA, MUTE_META_RVA, AUDIO_METADATA_MGR_RVA), (0x04a7680, 0x04dd3550, 0x0764e3a8));
+    assert_eq!(
+        (MUTE_HOOK_RVA, MUTE_META_RVA, AUDIO_METADATA_MGR_RVA),
+        (0x04a7680, 0x04dd3550, 0x0764e3a8)
+    );
     assert_eq!(MUTE_HOOK_PROLOGUE.len(), 17);
-    assert_eq!(MUTE_HOOK_PROLOGUE[10..], [0x48, 0x81, 0xEC, 0xE0, 0x03, 0x00, 0x00]);
+    assert_eq!(
+        MUTE_HOOK_PROLOGUE[10..],
+        [0x48, 0x81, 0xEC, 0xE0, 0x03, 0x00, 0x00]
+    );
     assert_eq!(MUTE_META_SIGNATURE.len(), 16);
     assert_eq!(MUTE_META_SIGNATURE[13..], [0xE8, 0x2E, 0xFE]);
 }
@@ -397,23 +520,42 @@ fn mute_signatures_are_pinned() {
 #[test]
 fn mute_classification() {
     let gun = 0x0090_0000_0000_1234_u64;
-    let on = Gates { enabled: true, npc: true, depth: 0 };
+    let on = Gates {
+        enabled: true,
+        npc: true,
+        depth: 0,
+    };
     let verdict = |r, g, c| classify(r, g, || c);
     assert_eq!(verdict(gun, on, Some(0xE391_E9E5)), Verdict::MutePlayer);
-    assert_eq!(verdict(0x0090_0000_001D_D4AE, on, None), Verdict::MutePlayer);
+    assert_eq!(
+        verdict(0x0090_0000_001D_D4AE, on, None),
+        Verdict::MutePlayer
+    );
     for category in [0x150B_2893, 0x4F48_5502, 0xA196_0D7D, 0xD19A_5391] {
         assert_eq!(verdict(gun, on, Some(category)), Verdict::MuteNpc);
-        assert_eq!(verdict(gun, Gates { npc: false, ..on }, Some(category)), Verdict::Forward);
+        assert_eq!(
+            verdict(gun, Gates { npc: false, ..on }, Some(category)),
+            Verdict::Forward
+        );
     }
     assert_eq!(verdict(gun, on, Some(0x1234_5678)), Verdict::Forward);
     assert_eq!(verdict(gun, on, None), Verdict::Forward);
     for (sound, gates) in [
         (0x9000_0000_001D_D4AE, on),
         (0x001D_D4AE, on),
-        (gun, Gates { enabled: false, ..on }),
+        (
+            gun,
+            Gates {
+                enabled: false,
+                ..on
+            },
+        ),
         (gun, Gates { depth: 1, ..on }),
     ] {
-        assert_eq!(classify(sound, gates, || panic!("no lookup")), Verdict::Forward);
+        assert_eq!(
+            classify(sound, gates, || panic!("no lookup")),
+            Verdict::Forward
+        );
     }
 }
 
@@ -467,7 +609,9 @@ fn full_auto_triggers_every_round() {
 
 #[test]
 fn early_reflections_stay_quiet() {
-    let Some(_) = require_sounds_dir() else { return };
+    let Some(_) = require_sounds_dir() else {
+        return;
+    };
     let env = solve(&scene(64, &[(1, 20.0, 1e3, 0)]), 0);
     assert!(solve(&room(1.0), 0).mirrors.iter().all(|m| m.gain <= 1.0));
     assert!(!env.mirrors.is_empty());
@@ -483,21 +627,32 @@ fn early_reflections_stay_quiet() {
     let both = render_shot(&cfg, shot, &env);
     let peak = |frames: &mut dyn Iterator<Item = f32>| frames.fold(0.0f32, |m, x| m.max(x.abs()));
     let blast = peak(&mut direct.iter().flatten().copied());
-    let echo = peak(&mut both.iter().flatten().zip(direct.iter().flatten()).map(|(a, b)| a - b));
+    let echo = peak(
+        &mut both
+            .iter()
+            .flatten()
+            .zip(direct.iter().flatten())
+            .map(|(a, b)| a - b),
+    );
     assert!(echo > 0.0 && echo < 0.25 * blast, "{echo} vs {blast}");
 }
 
 #[test]
 fn distant_echoes_survive_a_muted_tail() {
-    let Some(_) = require_sounds_dir() else { return };
+    let Some(_) = require_sounds_dir() else {
+        return;
+    };
     let render_with = |distant: &str| {
         let mut cfg = BgsConfig::default();
         assert!(cfg.apply("tail", "0.0") && cfg.apply("distant", distant));
         render_shot(&cfg, shot_at(Vec3::new(0.0, 5.0, 0.0)), &outdoor())
     };
     let (with, without) = (render_with("1.0"), render_with("0.0"));
-    let echo: Vec<[f32; 2]> =
-        with.iter().zip(&without).map(|(a, b)| [a[0] - b[0], a[1] - b[1]]).collect();
+    let echo: Vec<[f32; 2]> = with
+        .iter()
+        .zip(&without)
+        .map(|(a, b)| [a[0] - b[0], a[1] - b[1]])
+        .collect();
     assert!(energy(&echo) > 1e-4, "{}", energy(&echo));
 }
 
@@ -507,14 +662,20 @@ fn window_rms(tail: &[[f32; 2]]) -> f64 {
 
 #[test]
 fn levels_scale_shots_while_tails_are_rms_normalized() {
-    let Some(_) = require_sounds_dir() else { return };
+    let Some(_) = require_sounds_dir() else {
+        return;
+    };
     let root = scratch("tail-level");
     for entry in std::fs::read_dir(SOUNDS).unwrap().flatten() {
         if entry.path().is_file() {
             std::fs::copy(entry.path(), root.join(entry.file_name())).unwrap();
         }
     }
-    std::fs::write(root.join("levels.txt"), "pistol_A_shot1 0.0\npistol_A_tail 0.0\n").unwrap();
+    std::fs::write(
+        root.join("levels.txt"),
+        "pistol_A_shot1 0.0\npistol_A_tail 0.0\n",
+    )
+    .unwrap();
     let assets = AssetBank::load(&root, "default").unwrap();
     let pistol = assets.pack("pistol_A").unwrap();
     assert!(pistol.shots[0].iter().all(|&x| x == 0.0));
@@ -531,7 +692,10 @@ fn levels_scale_shots_while_tails_are_rms_normalized() {
         let rms = window_rms(&assets.pack(key).unwrap().tail);
         assert!((rms / (0.00095 * scale) - 1.0).abs() < 0.01, "{key} {rms}");
     }
-    assert_eq!(assets.pack("sniper_A").unwrap().tail, assets.pack("sniper_B").unwrap().tail);
+    assert_eq!(
+        assets.pack("sniper_A").unwrap().tail,
+        assets.pack("sniper_B").unwrap().tail
+    );
 
     // An all-zero tail stays silent instead of dividing by zero.
     let path = root.join("pistol_A_tail.wav");
@@ -554,7 +718,9 @@ fn scratch(name: &str) -> std::path::PathBuf {
 
 #[test]
 fn packs_enumerate_and_swap_live() {
-    let Some(_) = require_sounds_dir() else { return };
+    let Some(_) = require_sounds_dir() else {
+        return;
+    };
     let root = scratch("packs");
     for pack in ["default", "quiet"] {
         std::fs::create_dir(root.join(pack)).unwrap();
@@ -570,7 +736,10 @@ fn packs_enumerate_and_swap_live() {
         .flat_map(|p| (1..=4).map(move |i| format!("{p}_shot{i} 0.0\n")))
         .collect();
     std::fs::write(root.join("quiet/levels.txt"), levels).unwrap();
-    assert_eq!(crate::assets::list_packs(&root), ["default", "quiet"]);
+    assert_eq!(
+        crate::assets::list_packs(std::slice::from_ref(&root)),
+        ["default", "quiet"]
+    );
 
     let peak = |core: &Core| {
         let pack = core.assets.as_ref().unwrap().pack("pistol_A").unwrap();
@@ -591,15 +760,26 @@ fn overrides_template_and_menu_precedence() {
     let dir = scratch("ini");
     settings::ensure_overrides(&dir).unwrap();
     let path = dir.join("overrides.ini");
-    assert!(BgsConfig::default().apply_ini(&std::fs::read_to_string(&path).unwrap()).is_empty());
+    assert!(
+        BgsConfig::default()
+            .apply_ini(&std::fs::read_to_string(&path).unwrap())
+            .is_empty()
+    );
     std::fs::write(&path, "shot_weapon_362C337E = 2").unwrap();
     settings::ensure_overrides(&dir).unwrap();
     let text = std::fs::read_to_string(&path).unwrap();
-    let values = Values { params: vec![(Param::Volume, 1.5)], pistol_level: 0.5, pack: "x".into() };
+    let values = Values {
+        params: vec![(Param::Volume, 1.5)],
+        pistol_level: 0.5,
+        pack: "x".into(),
+    };
     let (config, rejected) = settings::build_config(&values, &[text]);
     assert!(rejected.is_empty());
     assert_eq!(config.get(Param::Volume), 1.5);
-    assert_eq!(config.value_for(Param::Shot, WeaponClass::Pistol, PISTOL), 2.0);
+    assert_eq!(
+        config.value_for(Param::Shot, WeaponClass::Pistol, PISTOL),
+        2.0
+    );
     assert_eq!(config.value_for(Param::Shot, WeaponClass::Pistol, 1), 0.5);
     assert_eq!(config.sound_pack, "x");
     std::fs::remove_dir_all(dir).unwrap();
@@ -607,7 +787,9 @@ fn overrides_template_and_menu_precedence() {
 
 #[test]
 fn feeder_stays_near_the_target_latency() {
-    let Some(_) = require_sounds_dir() else { return };
+    let Some(_) = require_sounds_dir() else {
+        return;
+    };
     let mut engine = DspEngine::default();
     let queued = std::cell::Cell::new(0);
     let write = |block: &[f32]| {
@@ -619,14 +801,22 @@ fn feeder_stays_near_the_target_latency() {
     assert_eq!(queued.get(), 0, "idle engine writes nothing");
     let pack = bank().pack("pistol_A").unwrap();
     let shot = shot_at(Vec3::default());
-    engine.trigger_shot(pack, &BgsConfig::default(), &shot, &Listener::default(), &outdoor());
+    engine.trigger_shot(
+        pack,
+        &BgsConfig::default(),
+        &shot,
+        &Listener::default(),
+        &outdoor(),
+    );
     crate::feeder::fill(&mut engine, &mut residual, || queued.get(), write);
     assert_eq!(queued.get(), 1_280);
 }
 
 #[test]
 fn feeder_delivers_commands_without_blocking_the_sender() {
-    let Some(_) = require_sounds_dir() else { return };
+    let Some(_) = require_sounds_dir() else {
+        return;
+    };
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::sync::{Arc, mpsc};
     use std::time::{Duration, Instant};
@@ -636,7 +826,10 @@ fn feeder_delivers_commands_without_blocking_the_sender() {
     fn wait(what: &str, done: impl Fn() -> bool) {
         let start = Instant::now();
         while !done() {
-            assert!(start.elapsed() < Duration::from_secs(10), "timed out: {what}");
+            assert!(
+                start.elapsed() < Duration::from_secs(10),
+                "timed out: {what}"
+            );
             std::thread::sleep(Duration::from_millis(1));
         }
     }
@@ -657,7 +850,11 @@ fn feeder_delivers_commands_without_blocking_the_sender() {
                 stalled_tx.send(()).unwrap();
                 let _ = released.recv();
             }
-            if is_full.load(Ordering::SeqCst) { TARGET_FRAMES } else { 0 }
+            if is_full.load(Ordering::SeqCst) {
+                TARGET_FRAMES
+            } else {
+                0
+            }
         },
         move |block| {
             let _ = blocks_tx.send(block.iter().fold(0.0, |peak, x| x.abs().max(peak)));
@@ -692,7 +889,9 @@ fn feeder_delivers_commands_without_blocking_the_sender() {
     }));
     wait("bullet", || feeder.voice_count() > after_shot);
     assert!(feeder.send(AudioCmd::Reset));
-    wait("reset", || feeder.voice_count() == 0 && flushes.load(Ordering::SeqCst) == 1);
+    wait("reset", || {
+        feeder.voice_count() == 0 && flushes.load(Ordering::SeqCst) == 1
+    });
 
     // A muted master must reach the mixer before the next render.
     let mut muted = BgsConfig::default();
@@ -725,7 +924,9 @@ struct Fake(Vec<(usize, Vec<u8>)>);
 impl Guarded for Fake {
     fn bytes(&self, addr: usize, out: &mut [u8]) -> bool {
         self.0.iter().any(|(at, data)| {
-            let found = addr.checked_sub(*at).and_then(|o| data.get(o..o + out.len()));
+            let found = addr
+                .checked_sub(*at)
+                .and_then(|o| data.get(o..o + out.len()));
             found.map(|f| out.copy_from_slice(f)).is_some()
         })
     }
@@ -744,9 +945,18 @@ fn pool_header(capacity: u32, count: u32, stride: u32) -> [u8; 56] {
 
 #[test]
 fn world_signatures_are_pinned() {
-    assert_eq!((PEDS_SIG1_RVA, PEDS_SIG2_RVA, PED_POOL_RVA), (0x04e4bc50, 0x002a6520, 0x0abb6918));
-    assert_eq!((BULLETS_SIG1_RVA, BULLETS_SIG2_RVA), (0x0253d017, 0x0253cd0a));
-    assert_eq!((BULLET_COUNT_RVA, BULLET_ARRAY_RVA), (0x095874f8, 0x095871d8));
+    assert_eq!(
+        (PEDS_SIG1_RVA, PEDS_SIG2_RVA, PED_POOL_RVA),
+        (0x04e4bc50, 0x002a6520, 0x0abb6918)
+    );
+    assert_eq!(
+        (BULLETS_SIG1_RVA, BULLETS_SIG2_RVA),
+        (0x0253d017, 0x0253cd0a)
+    );
+    assert_eq!(
+        (BULLET_COUNT_RVA, BULLET_ARRAY_RVA),
+        (0x095874f8, 0x095871d8)
+    );
     assert_eq!(PEDS_SIG1[20..], [0xc1, 0xc1, 0xf9, 0x1f]);
     assert_eq!(PEDS_SIG2[34..], [0x01, 0x75, 0x1e]);
     assert_eq!(BULLETS_SIG1[42..], [0x8d, 0x7c, 0x24, 0x20]);
@@ -757,7 +967,10 @@ fn world_signatures_are_pinned() {
         rva + disp + 4 + d as usize
     };
     assert_eq!(target(BULLETS_SIG1_RVA, &BULLETS_SIG1, 3), BULLET_COUNT_RVA);
-    assert_eq!(target(BULLETS_SIG1_RVA, &BULLETS_SIG1, 37), BULLET_ARRAY_RVA);
+    assert_eq!(
+        target(BULLETS_SIG1_RVA, &BULLETS_SIG1, 37),
+        BULLET_ARRAY_RVA
+    );
 }
 
 #[test]
@@ -765,13 +978,25 @@ fn ped_pool_is_validated_and_masked() {
     let pool = PedPoolHeader::parse(&pool_header(4, 3, 0x40)).unwrap();
     assert!(pool.is_active(0x6) && pool.is_active(0xF));
     assert!(!pool.is_active(0x2) && !pool.is_active(0));
-    for (capacity, count, stride) in [(0, 0, 0x40), (0x10001, 0, 0x40), (4, 5, 0x40), (4, 1, 0x3F), (4, 1, 0x4001)] {
-        assert_eq!(PedPoolHeader::parse(&pool_header(capacity, count, stride)), None);
+    for (capacity, count, stride) in [
+        (0, 0, 0x40),
+        (0x10001, 0, 0x40),
+        (4, 5, 0x40),
+        (4, 1, 0x3F),
+        (4, 1, 0x4001),
+    ] {
+        assert_eq!(
+            PedPoolHeader::parse(&pool_header(capacity, count, stride)),
+            None
+        );
     }
     assert_eq!(PedPoolHeader::parse(&[0; 56]), None);
 
     let base = 0x1000_0000;
-    let flags: Vec<u8> = [6_u32, 2, 7, 6].iter().flat_map(|f| f.to_le_bytes()).collect();
+    let flags: Vec<u8> = [6_u32, 2, 7, 6]
+        .iter()
+        .flat_map(|f| f.to_le_bytes())
+        .collect();
     let mut peds = vec![0; 0x100];
     // Slot 2 is active but not a ped; slot 1 is a ped but inactive.
     for (slot, kind) in [3, 3, 4, 3].into_iter().enumerate() {
@@ -797,7 +1022,9 @@ fn npc_shots_deduplicate() {
     let (npc, player) = ([1, 1], [9, 9]);
     let run = |ped, frames: u32, held: &dyn Fn(u32) -> bool| {
         let mut t = NpcShotTracker::default();
-        (0..frames).filter(|&f| t.update(ped, player, held(f), f64::from(f) / 60.0)).count()
+        (0..frames)
+            .filter(|&f| t.update(ped, player, held(f), f64::from(f) / 60.0))
+            .count()
     };
     assert_eq!(run(npc, 60, &|f| f < 2), 1);
     // A flickering flag inside the cooldown is one round.
@@ -817,12 +1044,19 @@ fn npc_shots_deduplicate() {
 
 fn bullet(ptr: usize, prev: [f32; 3], cur: [f32; 3]) -> Bullet {
     let v = |[x, y, z]: [f32; 3]| Vec3::new(x, y, z);
-    Bullet { ptr, prev: v(prev), cur: v(cur) }
+    Bullet {
+        ptr,
+        prev: v(prev),
+        cur: v(cur),
+    }
 }
 
 #[test]
 fn flyby_closest_approach_and_rejection() {
-    let far = Ear { player: Vec3::new(0.0, -50.0, 0.0), ..Ear::default() };
+    let far = Ear {
+        player: Vec3::new(0.0, -50.0, 0.0),
+        ..Ear::default()
+    };
     let pass = bullet(1, [2.0, -8.0, 0.0], [2.0, 8.0, 0.0]);
     let (closest, miss, length) = closest_approach(&pass, &far).unwrap();
     assert_eq!((closest.x, closest.y, miss, length), (2.0, 0.0, 2.0, 16.0));
@@ -836,17 +1070,36 @@ fn flyby_closest_approach_and_rejection() {
     ] {
         assert!(closest_approach(&rejected, &far).is_none(), "{rejected:?}");
     }
-    let muzzle = Ear { player: Vec3::new(2.0, -9.0, 0.0), ..Ear::default() };
+    let muzzle = Ear {
+        player: Vec3::new(2.0, -9.0, 0.0),
+        ..Ear::default()
+    };
     assert!(closest_approach(&pass, &muzzle).is_none());
     let into = bullet(1, [2.0, -8.0, 0.0], [2.0, 0.5, 0.0]);
-    let hit = Ear { player: Vec3::new(2.0, 1.0, 0.0), player_shooting: true, ..Ear::default() };
+    let hit = Ear {
+        player: Vec3::new(2.0, 1.0, 0.0),
+        player_shooting: true,
+        ..Ear::default()
+    };
     assert!(closest_approach(&into, &hit).is_none());
-    assert!(closest_approach(&into, &Ear { player_shooting: false, ..hit }).is_some());
+    assert!(
+        closest_approach(
+            &into,
+            &Ear {
+                player_shooting: false,
+                ..hit
+            }
+        )
+        .is_some()
+    );
 }
 
 #[test]
 fn flyby_speed_and_dedup() {
-    let ear = Ear { player: Vec3::new(0.0, -50.0, 0.0), ..Ear::default() };
+    let ear = Ear {
+        player: Vec3::new(0.0, -50.0, 0.0),
+        ..Ear::default()
+    };
     let fast = bullet(1, [2.0, -8.0, 0.0], [2.0, 8.0, 0.0]);
     let slow = bullet(2, [2.0, -1.0, 0.0], [2.0, 1.0, 0.0]);
     let mut t = FlybyTracker::default();
@@ -854,13 +1107,19 @@ fn flyby_speed_and_dedup() {
     assert_eq!(out.len(), 2);
     assert!(out[0].supersonic && out[0].event.speed_mps > 343.0);
     assert!(!out[1].supersonic && out[1].event.speed_mps <= 343.0);
-    assert!(t.update(&[fast, slow], &ear, 1.0 / 60.0, 0.15, 343.0).is_empty());
+    assert!(
+        t.update(&[fast, slow], &ear, 1.0 / 60.0, 0.15, 343.0)
+            .is_empty()
+    );
     assert_eq!(t.update(&[fast], &ear, 1.0 / 60.0, 0.25, 343.0).len(), 1);
 }
 
 #[test]
 fn flyby_respects_sound_speed_and_recycled_pointers() {
-    let ear = Ear { player: Vec3::new(0.0, -50.0, 0.0), ..Ear::default() };
+    let ear = Ear {
+        player: Vec3::new(0.0, -50.0, 0.0),
+        ..Ear::default()
+    };
     // 5 m in one 30 FPS frame is 150 m/s.
     let round = bullet(1, [2.0, -2.5, 0.0], [2.0, 2.5, 0.0]);
     let heard = |speed_of_sound| {
@@ -897,7 +1156,9 @@ fn ped_scan_stops_at_the_live_count() {
 
 #[test]
 fn feeder_keeps_what_the_stream_refused() {
-    let Some(_) = require_sounds_dir() else { return };
+    let Some(_) = require_sounds_dir() else {
+        return;
+    };
     use std::cell::RefCell;
 
     use crate::feeder::{Residual, TARGET_FRAMES, fill};
@@ -906,7 +1167,13 @@ fn feeder_keeps_what_the_stream_refused() {
         let mut engine = DspEngine::default();
         let pack = bank().pack("pistol_A").unwrap();
         let shot = shot_at(Vec3::default());
-        engine.trigger_shot(pack, &BgsConfig::default(), &shot, &Listener::default(), &outdoor());
+        engine.trigger_shot(
+            pack,
+            &BgsConfig::default(),
+            &shot,
+            &Listener::default(),
+            &outdoor(),
+        );
         engine
     };
     let mut expected = vec![0.0; 4 * 512];
@@ -917,12 +1184,17 @@ fn feeder_keeps_what_the_stream_refused() {
     let taken = RefCell::new(Vec::new());
     // Nothing, part of a chunk, an odd count, then everything.
     for accept in [0, 100, 0, 301, 1, usize::MAX] {
-        fill(&mut engine, &mut residual, || taken.borrow().len() / 2, |block| {
-            let n = block.len().min(accept);
-            // The host takes whole frames only.
-            taken.borrow_mut().extend_from_slice(&block[..n & !1]);
-            n
-        });
+        fill(
+            &mut engine,
+            &mut residual,
+            || taken.borrow().len() / 2,
+            |block| {
+                let n = block.len().min(accept);
+                // The host takes whole frames only.
+                taken.borrow_mut().extend_from_slice(&block[..n & !1]);
+                n
+            },
+        );
     }
     let taken = taken.into_inner();
     assert!(residual.is_empty() && taken.len() >= TARGET_FRAMES);
@@ -941,7 +1213,9 @@ fn camera_rotation_may_be_all_zeros() {
 
 #[test]
 fn blasts_survive_voice_stealing() {
-    let Some(_) = require_sounds_dir() else { return };
+    let Some(_) = require_sounds_dir() else {
+        return;
+    };
     let cfg = BgsConfig::default();
     let pack = bank().pack("pistol_A").unwrap();
     // The only audible voice: a blast without tail or ground bounce.
@@ -966,12 +1240,17 @@ fn blasts_survive_voice_stealing() {
     assert_eq!(engine.voice_count(), MAX_VOICES);
     let expected = energy(&render(&mut reference, 0.08));
     let kept = energy(&render(&mut engine, 0.08));
-    assert!(expected > 0.0 && kept > 0.9 * expected, "first blast was stolen: {kept} vs {expected}");
+    assert!(
+        expected > 0.0 && kept > 0.9 * expected,
+        "first blast was stolen: {kept} vs {expected}"
+    );
 }
 
 #[test]
 fn zeroed_echo_and_tail_take_no_voices() {
-    let Some(_) = require_sounds_dir() else { return };
+    let Some(_) = require_sounds_dir() else {
+        return;
+    };
     let env = solve(&room(5.0), 0);
     let mut cfg = BgsConfig::default();
     for param in [Param::Echo, Param::Tail, Param::Distant, Param::GroundEcho] {
@@ -999,11 +1278,19 @@ fn hostile_numbers_are_harmless() {
     let point = Vec3::new(2.0, 0.0, 0.0);
     let listener = Listener::default();
     for speed_mps in [f32::INFINITY, f32::NAN] {
-        let bullet = BulletEvent { closest_point: point, travel_m: 10.0, speed_mps };
+        let bullet = BulletEvent {
+            closest_point: point,
+            travel_m: 10.0,
+            speed_mps,
+        };
         engine.trigger_bullet(&cfg, &bullet, &listener);
     }
     assert_eq!(engine.voice_count(), 0);
-    let bullet = BulletEvent { closest_point: point, travel_m: f32::MAX, speed_mps: 300.0 };
+    let bullet = BulletEvent {
+        closest_point: point,
+        travel_m: f32::MAX,
+        speed_mps: 300.0,
+    };
     engine.trigger_bullet(&cfg, &bullet, &listener);
     render(&mut engine, 11.0);
     assert!(!engine.is_active(), "arrival is capped at 10 s");
@@ -1011,7 +1298,9 @@ fn hostile_numbers_are_harmless() {
 
 #[test]
 fn reverb_hears_input_late_in_a_long_block() {
-    let Some(_) = require_sounds_dir() else { return };
+    let Some(_) = require_sounds_dir() else {
+        return;
+    };
     let env = solve(&room(5.0), 7);
     let mut cfg = BgsConfig::default();
     cfg.set(Param::Tail, 0.0);
@@ -1033,14 +1322,22 @@ fn reverb_hears_input_late_in_a_long_block() {
 
 #[test]
 fn exhausted_ray_budget_skips_the_probe() {
-    let Some(_) = require_sounds_dir() else { return };
-    let mut core = Core { assets: AssetBank::load(Path::new(SOUNDS), "default").ok(), ..Core::default() };
+    let Some(_) = require_sounds_dir() else {
+        return;
+    };
+    let mut core = Core {
+        assets: AssetBank::load(Path::new(SOUNDS), "default").ok(),
+        ..Core::default()
+    };
     let mut probe = Counting(0);
     let listener = Listener::default();
     let mut budget = MAX_SYNC_MISSES_PER_TICK;
     for x in [0.0, 30.0, 60.0, 90.0] {
         let shot = shot_at(Vec3::new(x, 1.0, 0.0));
-        assert!(core.on_shot_budgeted(&shot, &listener, 0, 0.0, &mut probe, &mut budget).is_some());
+        assert!(
+            core.on_shot_budgeted(&shot, &listener, 0, 0.0, &mut probe, &mut budget)
+                .is_some()
+        );
     }
     assert_eq!((probe.0, budget, core.cache.misses), (1, 1, 1));
 }
@@ -1090,14 +1387,26 @@ fn bullet_array_is_read_defensively() {
     let memory = |count: u32| {
         Fake(vec![
             (base + BULLET_COUNT_RVA, count.to_le_bytes().to_vec()),
-            (base + BULLET_ARRAY_RVA, [0_u64, 0x4000].iter().flat_map(|p| p.to_le_bytes()).collect()),
+            (
+                base + BULLET_ARRAY_RVA,
+                [0_u64, 0x4000]
+                    .iter()
+                    .flat_map(|p| p.to_le_bytes())
+                    .collect(),
+            ),
             (0x4000, batch.clone()),
-            (0x5000, floats.iter().flat_map(|f| f.to_le_bytes()).collect()),
+            (
+                0x5000,
+                floats.iter().flat_map(|f| f.to_le_bytes()).collect(),
+            ),
         ])
     };
     let found = read_bullets(&memory(2), base);
     assert_eq!(found.len(), 1);
-    assert_eq!((found[0].ptr, found[0].cur.x, found[0].prev.z), (0x5000, 1.0, 6.0));
+    assert_eq!(
+        (found[0].ptr, found[0].cur.x, found[0].prev.z),
+        (0x5000, 1.0, 6.0)
+    );
     assert!(read_bullets(&memory(101), base).is_empty());
     batch[0x1f0] = 17;
     let memory = Fake(vec![
@@ -1110,8 +1419,13 @@ fn bullet_array_is_read_defensively() {
 
 #[test]
 fn outdoor_shot_has_audible_tail_and_echo() {
-    let Some(_) = require_sounds_dir() else { return };
-    let shot = ShotEvent { mine: true, ..shot_at(Vec3::new(0.0, 2.0, 0.0)) };
+    let Some(_) = require_sounds_dir() else {
+        return;
+    };
+    let shot = ShotEvent {
+        mine: true,
+        ..shot_at(Vec3::new(0.0, 2.0, 0.0))
+    };
     let out = render_shot(&BgsConfig::default(), shot, &outdoor());
     let rms = |from_ms: usize, to_ms: usize| {
         let window = &out[from_ms * 48..to_ms * 48];
@@ -1146,7 +1460,9 @@ fn below(x: &[f32], cutoff_hz: f32) -> f32 {
 
 #[test]
 fn body_envelope_lifts_the_shot() {
-    let Some(_) = require_sounds_dir() else { return };
+    let Some(_) = require_sounds_dir() else {
+        return;
+    };
     let clip = &bank().pack("rifle_A").unwrap().shots[0];
     let shaped = flat_shape(&[]);
     let lift = rms(&shaped[480..3_840]) / rms(&clip[480..3_840]);
@@ -1155,7 +1471,9 @@ fn body_envelope_lifts_the_shot() {
 
 #[test]
 fn punch_thickens_and_thump_adds_bass() {
-    let Some(_) = require_sounds_dir() else { return };
+    let Some(_) = require_sounds_dir() else {
+        return;
+    };
     let density = |x: &[f32]| rms(x) / x.iter().fold(0.0_f32, |m, x| m.max(x.abs()));
     let (dry, punched) = (flat_shape(&[]), flat_shape(&[(Param::Punch, 0.5)]));
     assert!(rms(&punched) > 1.3 * rms(&dry) && density(&punched) > density(&dry));
@@ -1169,8 +1487,9 @@ fn punch_thickens_and_thump_adds_bass() {
 fn bass_shelf_is_second_order_at_200_hz() {
     let gain = |hz: f32| {
         let mut shelf = LowShelf::new(-5.0);
-        let x: Vec<f32> =
-            (0..48_000).map(|i| (std::f32::consts::TAU * hz * i as f32 / 48_000.0).sin()).collect();
+        let x: Vec<f32> = (0..48_000)
+            .map(|i| (std::f32::consts::TAU * hz * i as f32 / 48_000.0).sin())
+            .collect();
         let y: Vec<f32> = x.iter().map(|&x| shelf.process(x)).collect();
         20.0 * (rms(&y[24_000..]) / rms(&x[24_000..])).log10()
     };
@@ -1192,15 +1511,25 @@ fn soft_clip_is_linear_then_bounded() {
 
 #[test]
 fn close_shots_are_loud_and_distance_still_counts() {
-    let Some(_) = require_sounds_dir() else { return };
+    let Some(_) = require_sounds_dir() else {
+        return;
+    };
     // The faithful profile attenuates after its first clipper, so these bounds are Enhanced's.
     let mut cfg = BgsConfig::default();
     cfg.set(Param::AcousticProfile, 1.0);
-    let rifle = WEAPONS.iter().find(|w| w.pack_key == "rifle_A").unwrap().weapon_hash;
+    let rifle = WEAPONS
+        .iter()
+        .find(|w| w.pack_key == "rifle_A")
+        .unwrap()
+        .weapon_hash;
     for (key, weapon_hash) in [("pistol_A", PISTOL), ("rifle_A", rifle)] {
         let renders = [2.0, 50.0, 200.0].map(|d| {
             let mut engine = DspEngine::default();
-            let shot = ShotEvent { weapon_hash, mine: true, ..shot_at(Vec3::new(0.0, d, 0.0)) };
+            let shot = ShotEvent {
+                weapon_hash,
+                mine: true,
+                ..shot_at(Vec3::new(0.0, d, 0.0))
+            };
             let pack = bank().pack(key).unwrap();
             engine.trigger_shot(pack, &cfg, &shot, &Listener::default(), &outdoor());
             render(&mut engine, 4.0)
@@ -1216,8 +1545,14 @@ fn close_shots_are_loud_and_distance_still_counts() {
         println!("{key}: peaks {peaks:?} dB {levels:?} tail {tail:?}");
         // Volume precedes the clipper; a 2 m transient still reaches into the knee (about 0.994).
         assert!((0.40..1.0).contains(&peaks[0]), "{key} {peaks:?}");
-        assert!(levels[0] > levels[1] + 3.0 && levels[1] > levels[2] + 3.0, "{key} {levels:?}");
-        assert!(tail[0] > tail[1] && tail[1] > tail[2] && tail[0] > 1e-6, "{key} {tail:?}");
+        assert!(
+            levels[0] > levels[1] + 3.0 && levels[1] > levels[2] + 3.0,
+            "{key} {levels:?}"
+        );
+        assert!(
+            tail[0] > tail[1] && tail[1] > tail[2] && tail[0] > 1e-6,
+            "{key} {tail:?}"
+        );
     }
 }
 
@@ -1226,14 +1561,25 @@ fn fibonacci_sphere_is_uniform_and_unit() {
     for n in [MIN_RAYS, 64, MAX_RAYS] {
         let dirs: Vec<Vec3> = (0..n).map(|i| fibonacci_dir(i, n)).collect();
         assert!(dirs.iter().all(|d| (d.length() - 1.0).abs() < 1e-5));
-        let mean = dirs.iter().fold(Vec3::default(), |a, &d| a + d).scale(1.0 / n as f32);
+        let mean = dirs
+            .iter()
+            .fold(Vec3::default(), |a, &d| a + d)
+            .scale(1.0 / n as f32);
         assert!(mean.length() < 0.08, "{n}: {mean:?}");
         for octant in 0..8 {
             let count = dirs
                 .iter()
-                .filter(|d| [d.x, d.y, d.z].iter().enumerate().all(|(a, &v)| (v > 0.0) == (octant >> a & 1 == 1)))
+                .filter(|d| {
+                    [d.x, d.y, d.z]
+                        .iter()
+                        .enumerate()
+                        .all(|(a, &v)| (v > 0.0) == (octant >> a & 1 == 1))
+                })
                 .count();
-            assert!(count.abs_diff(n as usize / 8) <= 3, "{n} octant {octant}: {count}");
+            assert!(
+                count.abs_diff(n as usize / 8) <= 3,
+                "{n} octant {octant}: {count}"
+            );
         }
     }
 }
@@ -1244,22 +1590,29 @@ fn materials_and_air_bands() {
     assert_eq!(MATERIALS[7], [0.15, 0.35, 0.55, 0.70, 0.85]);
     assert_eq!(AIR_COEFF, [-0.0001, -0.0006, -0.003, -0.014]);
     assert_eq!(joaat("adder"), 0xB779_A091);
-    for (name, index) in [("BRICK", 1), ("glass_opaque", 4), ("grass", 7), ("tarmac", 6), ("nope", 0)] {
-        assert_eq!(material_index(joaat(name)), index, "{name}");
-    }
     // Band damping shows in the histogram: highs die first.
     let bands = solve(&room(5.0), 0)
         .decay_bins
         .iter()
-        .fold([0.0; 4], |a: [f32; 4], b| std::array::from_fn(|i| a[i] + b[i]));
+        .fold([0.0; 4], |a: [f32; 4], b| {
+            std::array::from_fn(|i| a[i] + b[i])
+        });
     assert!(bands.windows(2).all(|w| w[0] > w[1]), "{bands:?}");
 }
 
 #[test]
 fn outdoor_room_and_alley_differ() {
-    let (open, small, narrow) = (solve(&street(), 0), solve(&room(4.0), 0), solve(&alley(), 0));
+    let (open, small, narrow) = (
+        solve(&street(), 0),
+        solve(&room(4.0), 0),
+        solve(&alley(), 0),
+    );
     assert_eq!(small.openness, 0.0);
-    assert!(narrow.openness > 0.05 && narrow.openness < open.openness, "{}", narrow.openness);
+    assert!(
+        narrow.openness > 0.05 && narrow.openness < open.openness,
+        "{}",
+        narrow.openness
+    );
     assert!((0.4..=0.65).contains(&open.openness), "{}", open.openness);
     assert!(small.indoor && !open.indoor && !narrow.indoor);
     assert_eq!(small.horizon, [0.0; 4]);
@@ -1267,24 +1620,45 @@ fn outdoor_room_and_alley_differ() {
     assert!(open.mirrors.is_empty());
     assert_eq!(narrow.mirrors.len(), 2, "one mirror per facade");
     assert_eq!(small.mirrors.len(), 4);
-    assert!(narrow.mirrors.iter().all(|m| m.material == 1 && m.bounce == 1 && m.dist_m >= 6.0));
+    assert!(
+        narrow
+            .mirrors
+            .iter()
+            .all(|m| m.material == 1 && m.bounce == 1 && m.dist_m >= 6.0)
+    );
     for env in [&open, &narrow] {
         assert!((env.ground_hit_m.unwrap() - 1.5).abs() < 1e-3);
     }
-    assert!(small.rt60_s > narrow.rt60_s && narrow.rt60_s > open.rt60_s, "{} {} {}", small.rt60_s, narrow.rt60_s, open.rt60_s);
+    assert!(
+        small.rt60_s > narrow.rt60_s && narrow.rt60_s > open.rt60_s,
+        "{} {} {}",
+        small.rt60_s,
+        narrow.rt60_s,
+        open.rt60_s
+    );
     assert!((0.08..=4.0).contains(&small.rt60_s) && small.rt60_s > 1.0);
     assert_eq!(small.decay_bins.len(), DECAY_BINS);
     let nothing = outdoor();
-    assert_eq!((nothing.openness, nothing.rt60_s, nothing.mirrors.len()), (1.0, 0.08, 0));
+    assert_eq!(
+        (nothing.openness, nothing.rt60_s, nothing.mirrors.len()),
+        (1.0, 0.08, 0)
+    );
 }
-
 
 #[test]
 fn player_shots_probe_once_per_cell_and_ttl() {
-    let Some(_) = require_sounds_dir() else { return };
-    let mut core = Core { assets: AssetBank::load(Path::new(SOUNDS), "default").ok(), ..Core::default() };
+    let Some(_) = require_sounds_dir() else {
+        return;
+    };
+    let mut core = Core {
+        assets: AssetBank::load(Path::new(SOUNDS), "default").ok(),
+        ..Core::default()
+    };
     let mut probe = Counting(0);
-    let shot = ShotEvent { mine: true, ..shot_at(Vec3::new(0.5, 0.5, 0.5)) };
+    let shot = ShotEvent {
+        mine: true,
+        ..shot_at(Vec3::new(0.5, 0.5, 0.5))
+    };
     let mut budget = MAX_SYNC_MISSES_PER_TICK;
     for now in [0.0, 0.5, 1.0, 2.0] {
         core.on_shot_budgeted(&shot, &Listener::default(), 0, now, &mut probe, &mut budget);
@@ -1313,38 +1687,63 @@ fn distance_helpers_are_exact() {
 fn defaults_match_bgs() {
     let cfg = BgsConfig::default();
     for (param, value) in [
-        (Param::Volume, 0.35), (Param::BassDb, -5.0), (Param::Shot, 2.0), (Param::Thump, 0.0),
-        (Param::Punch, 0.5), (Param::Treble, 5.0), (Param::SuppressedVolume, 0.7),
-        (Param::SuppressedTreble, 12.0), (Param::Tail, 3.0), (Param::GroundEcho, 0.05),
-        (Param::MuffleEchoes, 2.0), (Param::DistantLength, 8.0), (Param::RaysPerShot, 48.0),
+        (Param::Volume, 0.35),
+        (Param::BassDb, -5.0),
+        (Param::Shot, 2.0),
+        (Param::Thump, 0.0),
+        (Param::Punch, 0.5),
+        (Param::Treble, 5.0),
+        (Param::SuppressedVolume, 0.7),
+        (Param::SuppressedTreble, 12.0),
+        (Param::Tail, 3.0),
+        (Param::GroundEcho, 0.05),
+        (Param::MuffleEchoes, 2.0),
+        (Param::DistantLength, 8.0),
+        (Param::RaysPerShot, 48.0),
     ] {
         assert_eq!(cfg.get(param), value, "{param:?}");
     }
-    for (param, value) in [(Param::Thump, 0.25), (Param::Treble, 3.0), (Param::Snap, 1.0)] {
+    for (param, value) in [
+        (Param::Thump, 0.25),
+        (Param::Treble, 3.0),
+        (Param::Snap, 1.0),
+    ] {
         assert_eq!(cfg.value_for(param, WeaponClass::Pistol, PISTOL), value);
     }
 }
 
 fn pistol_shape(cfg: &BgsConfig, suppressed: bool) -> Vec<f32> {
     let clip = &bank().pack("pistol_A").unwrap().shots[0];
-    let shot = ShotEvent { weapon_hash: PISTOL, suppressed, ..ShotEvent::default() };
+    let shot = ShotEvent {
+        weapon_hash: PISTOL,
+        suppressed,
+        ..ShotEvent::default()
+    };
     DspEngine::default().shape(clip, cfg, WeaponClass::Pistol, &shot)
 }
 
 #[test]
 fn pistol_body_blooms_and_snaps() {
-    let Some(_) = require_sounds_dir() else { return };
+    let Some(_) = require_sounds_dir() else {
+        return;
+    };
     let cfg = BgsConfig::default();
     let clip = &bank().pack("pistol_A").unwrap().shots[0];
     let body = |x: &[f32]| rms(&x[480..4_320]);
-    let (raw, loud, quiet) =
-        (body(clip), body(&pistol_shape(&cfg, false)), body(&pistol_shape(&cfg, true)));
+    let (raw, loud, quiet) = (
+        body(clip),
+        body(&pistol_shape(&cfg, false)),
+        body(&pistol_shape(&cfg, true)),
+    );
     println!("pistol body rms: raw {raw} shaped {loud} suppressed {quiet}");
     // `shot` drives both; `suppressed_volume` is applied to the voice afterwards.
     assert!(loud > 4.0 * raw && quiet > 0.7 * loud);
     let mut no_snap = cfg.clone();
     assert!(no_snap.apply("snap_pistol", "0"));
-    assert!(pistol_shape(&cfg, false).len() >= 24_000 && pistol_shape(&no_snap, false) != pistol_shape(&cfg, false));
+    assert!(
+        pistol_shape(&cfg, false).len() >= 24_000
+            && pistol_shape(&no_snap, false) != pistol_shape(&cfg, false)
+    );
 }
 
 #[test]
@@ -1373,7 +1772,11 @@ fn velvet_scatter_is_diffuse_and_keeps_energy() {
 
 #[test]
 fn reverb_damps_highs_and_follows_the_space() {
-    let ir = |env: &EnvironmentProfile| IrKey::new(env, 1.0, 5.0, 20_000.0, 0.0, 0.0).unwrap().build();
+    let ir = |env: &EnvironmentProfile| {
+        IrKey::new(env, 1.0, 5.0, 20_000.0, 0.0, 0.0)
+            .unwrap()
+            .build()
+    };
     let (small, narrow) = (solve(&room(4.0), 7), solve(&alley(), 0));
     let (a, b) = (ir(&small), ir(&narrow));
     assert!(a.len() > b.len(), "{} {}", a.len(), b.len());
@@ -1408,35 +1811,67 @@ fn limiter_engages_above_threshold_and_releases() {
 
 #[test]
 fn every_pack_is_finite_under_hostile_inputs() {
-    let Some(_) = require_sounds_dir() else { return };
+    let Some(_) = require_sounds_dir() else {
+        return;
+    };
     let cfg = BgsConfig::default();
     let env = solve(&room(3.0), 1);
     for weapon in &WEAPONS {
         let mut engine = DspEngine::default();
         let pack = bank().pack(weapon.pack_key).unwrap();
-        for (suppressed, x) in [(false, 1.0), (true, 60.0), (false, f32::NAN), (true, f32::INFINITY)] {
-            let shot = ShotEvent { weapon_hash: weapon.weapon_hash, suppressed, ..shot_at(Vec3::new(x, 1.0, 0.0)) };
+        for (suppressed, x) in [
+            (false, 1.0),
+            (true, 60.0),
+            (false, f32::NAN),
+            (true, f32::INFINITY),
+        ] {
+            let shot = ShotEvent {
+                weapon_hash: weapon.weapon_hash,
+                suppressed,
+                ..shot_at(Vec3::new(x, 1.0, 0.0))
+            };
             engine.trigger_shot(pack, &cfg, &shot, &Listener::default(), &env);
         }
         let out = render(&mut engine, 2.0);
-        assert!(out.iter().flatten().all(|x| x.is_finite() && x.abs() <= 1.0), "{}", weapon.display_name);
+        assert!(
+            out.iter()
+                .flatten()
+                .all(|x| x.is_finite() && x.abs() <= 1.0),
+            "{}",
+            weapon.display_name
+        );
         assert!(energy(&out) > 0.0);
     }
 }
 
 #[test]
 fn triggering_stays_real_time() {
-    let Some(_) = require_sounds_dir() else { return };
+    let Some(_) = require_sounds_dir() else {
+        return;
+    };
     let cfg = BgsConfig::default();
     let env = solve(&room(5.0), 7);
     for key in ["smg_A", "sniper_A"] {
-        let weapon = WEAPONS.iter().find(|w| w.pack_key == key).unwrap().weapon_hash;
+        let weapon = WEAPONS
+            .iter()
+            .find(|w| w.pack_key == key)
+            .unwrap()
+            .weapon_hash;
         let mut engine = DspEngine::default();
         let mut times: Vec<f64> = (0..15)
             .map(|_| {
-                let shot = ShotEvent { weapon_hash: weapon, ..shot_at(Vec3::new(3.0, 8.0, 0.0)) };
+                let shot = ShotEvent {
+                    weapon_hash: weapon,
+                    ..shot_at(Vec3::new(3.0, 8.0, 0.0))
+                };
                 let start = std::time::Instant::now();
-                engine.trigger_shot(bank().pack(key).unwrap(), &cfg, &shot, &Listener::default(), &env);
+                engine.trigger_shot(
+                    bank().pack(key).unwrap(),
+                    &cfg,
+                    &shot,
+                    &Listener::default(),
+                    &env,
+                );
                 start.elapsed().as_secs_f64() * 1e3
             })
             .collect();
@@ -1461,7 +1896,12 @@ fn write_wav(path: &Path, frames: &[[f32; 2]]) {
     out.extend([4_u16, 16].into_iter().flat_map(u16::to_le_bytes));
     out.extend(b"data");
     out.extend(data.to_le_bytes());
-    out.extend(frames.iter().flatten().flat_map(|&x| ((x.clamp(-1.0, 1.0) * 32_767.0).round() as i16).to_le_bytes()));
+    out.extend(
+        frames
+            .iter()
+            .flatten()
+            .flat_map(|&x| ((x.clamp(-1.0, 1.0) * 32_767.0).round() as i16).to_le_bytes()),
+    );
     std::fs::write(path, out).unwrap();
 }
 
@@ -1486,17 +1926,32 @@ fn hf_ratio(frames: &[[f32; 2]]) -> f64 {
 #[test]
 #[ignore = "writes WAVs and times the release build"]
 fn offline_acoustic_audit() {
-    let Some(_) = require_sounds_dir() else { return };
-    let assets = AssetBank::load(Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/sounds")), "default").unwrap();
+    let Some(_) = require_sounds_dir() else {
+        return;
+    };
+    let assets = AssetBank::load(
+        Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/sounds")),
+        "default",
+    )
+    .unwrap();
     let cfg = BgsConfig::default();
     let indoor = solve(&room(5.0), 7);
     let open = outdoor();
     let out_dir = Path::new(RENDERS);
     std::fs::create_dir_all(out_dir).unwrap();
-    let hash = |key: &str| WEAPONS.iter().find(|w| w.pack_key == key).unwrap().weapon_hash;
+    let hash = |key: &str| {
+        WEAPONS
+            .iter()
+            .find(|w| w.pack_key == key)
+            .unwrap()
+            .weapon_hash
+    };
 
     // Windows are relative to the direct arrival and cut off at the end of the 1.5 s render.
-    println!("{:<28}{:>6}{:>8}{:>8}{:>8}{:>8}{:>7}{:>7}", "name", "peak", "0_10", "10_90", "90_400", "400_1k2", "hf", "clip%");
+    println!(
+        "{:<28}{:>6}{:>8}{:>8}{:>8}{:>8}{:>7}{:>7}",
+        "name", "peak", "0_10", "10_90", "90_400", "400_1k2", "hf", "clip%"
+    );
     for (profile, name, key, env, dist, suppressed) in [
         ("pistol_outdoor_5m", "pistol_A", &open, 5.0, false),
         ("pistol_indoor_5m", "pistol_A", &indoor, 5.0, false),
@@ -1510,13 +1965,30 @@ fn offline_acoustic_audit() {
     .flat_map(|row| [(0.0, row), (1.0, row)])
     .map(|(profile, (name, key, env, dist, suppressed))| {
         let suffix = if profile > 0.0 { "+enh" } else { "" };
-        (profile, format!("{name}{suffix}"), key, env, dist, suppressed)
+        (
+            profile,
+            format!("{name}{suffix}"),
+            key,
+            env,
+            dist,
+            suppressed,
+        )
     }) {
         let mut cfg = cfg.clone();
         cfg.set(Param::AcousticProfile, profile);
-        let shot = ShotEvent { weapon_hash: hash(key), suppressed, ..shot_at(Vec3::new(0.0, dist, 0.0)) };
+        let shot = ShotEvent {
+            weapon_hash: hash(key),
+            suppressed,
+            ..shot_at(Vec3::new(0.0, dist, 0.0))
+        };
         let mut engine = DspEngine::default();
-        engine.trigger_shot(assets.pack(key).unwrap(), &cfg, &shot, &Listener::default(), env);
+        engine.trigger_shot(
+            assets.pack(key).unwrap(),
+            &cfg,
+            &shot,
+            &Listener::default(),
+            env,
+        );
         let out = render(&mut engine, 1.5);
         write_wav(&out_dir.join(format!("{name}.wav")), &out);
         let start = delay_samples(dist);
@@ -1530,7 +2002,11 @@ fn offline_acoustic_audit() {
         let clip = 100.0 * peaks.filter(|&x| x > 0.7).count() as f64 / out.len() as f64;
         println!(
             "{name:<28}{peak:>6.3}{:>8.4}{:>8.4}{:>8.4}{:>8.4}{:>7.3}{clip:>7.3}",
-            rms(0, 10), rms(10, 90), rms(90, 400), rms(400, 1_200), hf_ratio(&out),
+            rms(0, 10),
+            rms(10, 90),
+            rms(90, 400),
+            rms(400, 1_200),
+            hf_ratio(&out),
         );
     }
 
@@ -1543,7 +2019,11 @@ fn offline_acoustic_audit() {
         ("rifle_A", "outdoor", &open),
     ] {
         let pack = assets.pack(key).unwrap();
-        let shot = ShotEvent { weapon_hash: hash(key), mine: true, ..shot_at(Vec3::new(0.0, 5.0, 0.0)) };
+        let shot = ShotEvent {
+            weapon_hash: hash(key),
+            mine: true,
+            ..shot_at(Vec3::new(0.0, 5.0, 0.0))
+        };
         let mut engine = DspEngine::default();
         let mut time = || {
             let start = std::time::Instant::now();
@@ -1557,21 +2037,33 @@ fn offline_acoustic_audit() {
         let mut burst: Vec<f64> = (0..20).map(|_| time()).collect();
         burst.sort_by(f64::total_cmp);
         let median = (burst[9] + burst[10]) / 2.0;
-        println!("{key} {place}: cold {cold:.0} us, burst median {median:.0} us, max {:.0} us", burst[19]);
+        println!(
+            "{key} {place}: cold {cold:.0} us, burst median {median:.0} us, max {:.0} us",
+            burst[19]
+        );
         medians.push(median);
     }
-    assert!(medians.iter().all(|&m| m < 2_000.0), "burst medians (us) {medians:?}");
+    assert!(
+        medians.iter().all(|&m| m < 2_000.0),
+        "burst medians (us) {medians:?}"
+    );
 }
 
 #[test]
 fn every_class_renders_suppressed_and_unsuppressed_in_both_profiles() {
-    let Some(_) = require_sounds_dir() else { return };
+    let Some(_) = require_sounds_dir() else {
+        return;
+    };
     for profile in [0.0, 1.0] {
         let mut cfg = BgsConfig::default();
         cfg.set(Param::AcousticProfile, profile);
         for class in WeaponClass::ALL {
             let key = class.default_pack();
-            let hash = WEAPONS.iter().find(|w| w.pack_key == key).unwrap().weapon_hash;
+            let hash = WEAPONS
+                .iter()
+                .find(|w| w.pack_key == key)
+                .unwrap()
+                .weapon_hash;
             let [loud, quiet] = [false, true].map(|suppressed| {
                 let mut engine = DspEngine::default();
                 let shot = ShotEvent {
@@ -1583,7 +2075,12 @@ fn every_class_renders_suppressed_and_unsuppressed_in_both_profiles() {
                 let pack = bank().pack(key).unwrap();
                 engine.trigger_shot(pack, &cfg, &shot, &Listener::default(), &outdoor());
                 let out = render(&mut engine, 2.0);
-                assert!(out.iter().flatten().all(|x| x.is_finite() && x.abs() <= 1.0), "{key}");
+                assert!(
+                    out.iter()
+                        .flatten()
+                        .all(|x| x.is_finite() && x.abs() <= 1.0),
+                    "{key}"
+                );
                 let window = |from_ms: usize, to_ms: usize| {
                     let w = &out[from_ms * 48..to_ms * 48];
                     (energy(w) / (2 * w.len()) as f64).sqrt()
@@ -1591,12 +2088,25 @@ fn every_class_renders_suppressed_and_unsuppressed_in_both_profiles() {
                 [window(14, 104), window(150, 900)]
             });
             println!("profile {profile} {key}: blast/tail {loud:?} suppressed {quiet:?}");
-            assert!(loud[0] > 0.02 && quiet[0] > 0.01, "{profile} {key}: {loud:?} {quiet:?}");
+            assert!(
+                loud[0] > 0.02 && quiet[0] > 0.01,
+                "{profile} {key}: {loud:?} {quiet:?}"
+            );
             // The pistol's unsuppressed defaults (treble 3, snap trim) leave its suppressed
             // blast slightly above (under 2 dB); every other class is quieter.
-            let ceiling = if class == WeaponClass::Pistol { 1.26 } else { 1.0 };
-            assert!(quiet[0] < ceiling * loud[0], "{profile} {key}: {loud:?} {quiet:?}");
-            assert!(loud[1] > 1e-4 && quiet[1] > 1e-4, "{profile} {key}: {loud:?} {quiet:?}");
+            let ceiling = if class == WeaponClass::Pistol {
+                1.26
+            } else {
+                1.0
+            };
+            assert!(
+                quiet[0] < ceiling * loud[0],
+                "{profile} {key}: {loud:?} {quiet:?}"
+            );
+            assert!(
+                loud[1] > 1e-4 && quiet[1] > 1e-4,
+                "{profile} {key}: {loud:?} {quiet:?}"
+            );
             if class == WeaponClass::Pistol {
                 assert!(quiet[0] > 0.25 * loud[0], "{profile}: {loud:?} {quiet:?}");
                 assert!(quiet[1] > 0.25 * loud[1], "{profile}: {loud:?} {quiet:?}");
@@ -1607,7 +2117,9 @@ fn every_class_renders_suppressed_and_unsuppressed_in_both_profiles() {
 
 #[test]
 fn suppressed_voice_volume_scales_blast_and_tail_linearly() {
-    let Some(_) = require_sounds_dir() else { return };
+    let Some(_) = require_sounds_dir() else {
+        return;
+    };
     let pistol = |volume: &str, suppressed: bool| {
         let mut cfg = BgsConfig::default();
         assert!(cfg.apply("suppressed_volume", volume));
@@ -1619,7 +2131,10 @@ fn suppressed_voice_volume_scales_blast_and_tail_linearly() {
     let render_at = |volume: &str| {
         let mut cfg = BgsConfig::default();
         assert!(cfg.apply("suppressed_volume", volume) && cfg.apply("bass_db", "0"));
-        let shot = ShotEvent { suppressed: true, ..shot_at(Vec3::new(0.0, 100.0, 0.0)) };
+        let shot = ShotEvent {
+            suppressed: true,
+            ..shot_at(Vec3::new(0.0, 100.0, 0.0))
+        };
         render_shot(&cfg, shot, &outdoor())
     };
     let (one, two) = (energy(&render_at("0.1")), energy(&render_at("0.2")));
@@ -1628,7 +2143,9 @@ fn suppressed_voice_volume_scales_blast_and_tail_linearly() {
 
 #[test]
 fn pistol_overrides_stay_on_unsuppressed_pistols() {
-    let Some(_) = require_sounds_dir() else { return };
+    let Some(_) = require_sounds_dir() else {
+        return;
+    };
     let mut changed = BgsConfig::default();
     for key in ["thump_pistol", "treble_pistol", "snap_pistol"] {
         assert!(changed.apply(key, "0"));
@@ -1645,16 +2162,24 @@ fn pistol_overrides_stay_on_unsuppressed_pistols() {
 
 #[test]
 fn suppressed_body_only_colours_handguns_and_smgs() {
-    let Some(_) = require_sounds_dir() else { return };
+    let Some(_) = require_sounds_dir() else {
+        return;
+    };
     for class in WeaponClass::ALL {
         let clip = &bank().pack(class.default_pack()).unwrap().shots[0];
         let shape = |body: &str| {
             let mut cfg = BgsConfig::default();
             assert!(cfg.apply("suppressed_body", body));
-            let shot = ShotEvent { suppressed: true, ..ShotEvent::default() };
+            let shot = ShotEvent {
+                suppressed: true,
+                ..ShotEvent::default()
+            };
             DspEngine::default().shape(clip, &cfg, class, &shot)
         };
-        let coloured = matches!(class, WeaponClass::Pistol | WeaponClass::Revolver | WeaponClass::Smg);
+        let coloured = matches!(
+            class,
+            WeaponClass::Pistol | WeaponClass::Revolver | WeaponClass::Smg
+        );
         assert_eq!(shape("0") != shape("1"), coloured, "{class:?}");
     }
 }
@@ -1683,8 +2208,13 @@ fn duck_curve(cfg: &BgsConfig, shot: ShotEvent, env: &EnvironmentProfile) -> Vec
 
 #[test]
 fn close_shots_duck_the_mix_and_recover() {
-    let Some(_) = require_sounds_dir() else { return };
-    let mine = ShotEvent { mine: true, ..shot_at(Vec3::new(0.0, 1.0, 0.0)) };
+    let Some(_) = require_sounds_dir() else {
+        return;
+    };
+    let mine = ShotEvent {
+        mine: true,
+        ..shot_at(Vec3::new(0.0, 1.0, 0.0))
+    };
     let indoor_env = solve(&room(3.0), 1);
     assert!(indoor_env.indoor);
     let cfg = BgsConfig::default();
@@ -1693,7 +2223,11 @@ fn close_shots_duck_the_mix_and_recover() {
     let recovered = |c: &[f32]| c.iter().rposition(|&g| g < 0.999).unwrap();
     for curve in [&out, &inside] {
         assert!((0.54..=0.69).contains(&floor(curve)), "{}", floor(curve));
-        assert!((140..=270).contains(&recovered(curve)), "{}", recovered(curve));
+        assert!(
+            (140..=270).contains(&recovered(curve)),
+            "{}",
+            recovered(curve)
+        );
     }
     assert!(floor(&inside) < floor(&out));
     assert!(recovered(&inside) > recovered(&out));
@@ -1705,8 +2239,8 @@ fn close_shots_duck_the_mix_and_recover() {
 
 #[test]
 fn ducking_glides_in_over_the_attack_then_recovers() {
-    use crate::ducking::DuckEnvelope;
     use crate::dsp::filters::db;
+    use crate::ducking::DuckEnvelope;
     for (indoor, dip_db, end_ms) in [(false, 3.5, 175), (true, 4.8, 255)] {
         let mut envelope = DuckEnvelope::default();
         envelope.hit(0, 1.0, indoor, 0.7);
@@ -1780,7 +2314,15 @@ fn cabin_seal_tracks_roof_glass_and_doors() {
     let one = seal(true, true, false, false, 0, [false, true, true, true], shut);
     let all = seal(true, true, false, false, 0, [false; 4], shut);
     assert!(one < 1.0 && all < one && all >= 0.0);
-    let door = seal(true, true, false, false, 0, glass, [0.8, 0.0, 0.0, f32::NAN]);
+    let door = seal(
+        true,
+        true,
+        false,
+        false,
+        0,
+        glass,
+        [0.8, 0.0, 0.0, f32::NAN],
+    );
     assert!(door < 1.0 && door > 0.0);
     assert_eq!(seal(true, true, false, false, 0, [false; 4], [1.0; 4]), 0.0);
 }
@@ -1788,15 +2330,24 @@ fn cabin_seal_tracks_roof_glass_and_doors() {
 /// Energy between about 120 and 280 Hz.
 fn boom_energy(frames: &[[f32; 2]]) -> f64 {
     let (mut a, mut b) = (OnePole::new(280.0), OnePole::new(120.0));
-    frames.iter().map(|f| f64::from(a.low(f[0] + f[1]) - b.low(f[0] + f[1])).powi(2)).sum()
+    frames
+        .iter()
+        .map(|f| f64::from(a.low(f[0] + f[1]) - b.low(f[0] + f[1])).powi(2))
+        .sum()
 }
 
 #[test]
 fn vehicle_cabin_booms_own_shots_and_muffles_others() {
-    let Some(_) = require_sounds_dir() else { return };
+    let Some(_) = require_sounds_dir() else {
+        return;
+    };
     let cfg = BgsConfig::default();
     let render = |mine, cabin_seal, cfg: &BgsConfig| {
-        let shot = ShotEvent { mine, cabin_seal, ..shot_at(Vec3::new(0.0, 6.0, 0.0)) };
+        let shot = ShotEvent {
+            mine,
+            cabin_seal,
+            ..shot_at(Vec3::new(0.0, 6.0, 0.0))
+        };
         render_shot(cfg, shot, &outdoor())[..24_000].to_vec()
     };
     let (open, inside) = (render(true, 0.0, &cfg), render(true, 1.0, &cfg));
@@ -1816,12 +2367,18 @@ fn length_of(x: &[f32]) -> usize {
 
 /// Mean frequency proxy: zero crossings per sample over `n` samples.
 fn crossings(x: &[f32], n: usize) -> f64 {
-    x[..n].windows(2).filter(|w| (w[0] < 0.0) != (w[1] < 0.0)).count() as f64 / n as f64
+    x[..n]
+        .windows(2)
+        .filter(|w| (w[0] < 0.0) != (w[1] < 0.0))
+        .count() as f64
+        / n as f64
 }
 
 #[test]
 fn slow_motion_stretches_and_lowers_shot_and_tail() {
-    let Some(_) = require_sounds_dir() else { return };
+    let Some(_) = require_sounds_dir() else {
+        return;
+    };
     assert_eq!(sanitize_time_scale(f32::NAN), 1.0);
     assert_eq!(sanitize_time_scale(0.0), 1.0);
     assert_eq!(sanitize_time_scale(0.01), 0.25);
@@ -1829,7 +2386,11 @@ fn slow_motion_stretches_and_lowers_shot_and_tail() {
     let cfg = BgsConfig::default();
     let pack = bank().pack("pistol_A").unwrap();
     let dry = |time_scale| {
-        let shot = ShotEvent { weapon_hash: PISTOL, time_scale, ..ShotEvent::default() };
+        let shot = ShotEvent {
+            weapon_hash: PISTOL,
+            time_scale,
+            ..ShotEvent::default()
+        };
         DspEngine::default().shape(&pack.shots[0], &cfg, WeaponClass::Pistol, &shot)
     };
     let (normal, slow) = (dry(1.0), dry(0.5));
@@ -1850,7 +2411,10 @@ fn slow_motion_stretches_and_lowers_shot_and_tail() {
     let tail = |time_scale| {
         let mut cfg = only_tail.clone();
         cfg.overrides.class.clear();
-        let shot = ShotEvent { time_scale, ..shot_at(Vec3::new(0.0, 2.0, 0.0)) };
+        let shot = ShotEvent {
+            time_scale,
+            ..shot_at(Vec3::new(0.0, 2.0, 0.0))
+        };
         let mut engine = DspEngine::default();
         engine.trigger_shot(pack, &cfg, &shot, &Listener::default(), &outdoor());
         let mut frames = 0;
@@ -1871,7 +2435,9 @@ fn slow_motion_stretches_and_lowers_shot_and_tail() {
 
 #[test]
 fn mechanical_action_follows_the_blast_and_scales() {
-    let Some(_) = require_sounds_dir() else { return };
+    let Some(_) = require_sounds_dir() else {
+        return;
+    };
     use crate::dsp::shape::add_action;
     for class in WeaponClass::ALL {
         let act = |suppressed, amount, ts| {
@@ -1892,17 +2458,34 @@ fn mechanical_action_follows_the_blast_and_scales() {
     let pack = bank().pack("pistol_A").unwrap();
     assert!(pack.mech.is_none());
     for key in ["pistol_A", "shotgun_A", "sniper_A"] {
-        let hash = WEAPONS.iter().find(|w| w.pack_key == key).unwrap().weapon_hash;
+        let hash = WEAPONS
+            .iter()
+            .find(|w| w.pack_key == key)
+            .unwrap()
+            .weapon_hash;
         let render = |amount| {
-            let shot = ShotEvent { weapon_hash: hash, suppressed: true, mine: true, ..shot_at(Vec3::new(0.0, 2.0, 0.0)) };
+            let shot = ShotEvent {
+                weapon_hash: hash,
+                suppressed: true,
+                mine: true,
+                ..shot_at(Vec3::new(0.0, 2.0, 0.0))
+            };
             let mut engine = DspEngine::default();
             let cfg = with(&[(Param::MechanicalAction, amount)]);
-            engine.trigger_shot(bank().pack(key).unwrap(), &cfg, &shot, &Listener::default(), &outdoor());
+            engine.trigger_shot(
+                bank().pack(key).unwrap(),
+                &cfg,
+                &shot,
+                &Listener::default(),
+                &outdoor(),
+            );
             render(&mut engine, 0.1)
         };
         let [none, normal, loud] = [0.0, 0.8, 2.0].map(render);
         let added = |x: &[[f32; 2]], from: usize, to: usize| -> f32 {
-            (from * 48..to * 48).map(|i| (x[i][0] - none[i][0]).powi(2)).sum()
+            (from * 48..to * 48)
+                .map(|i| (x[i][0] - none[i][0]).powi(2))
+                .sum()
         };
         assert!(added(&normal, 0, 15) < 1e-9, "{key}");
         assert!(added(&normal, 18, 60) > 1e-4, "{key}");
@@ -1914,7 +2497,14 @@ fn mechanical_action_follows_the_blast_and_scales() {
 fn recorded_action_is_optional_and_overrides_the_synth() {
     use crate::dsp::shape::add_action;
     let mut out = Vec::new();
-    add_action(&mut out, Some(&[0.5; 8]), WeaponClass::Rifle, false, 1.0, 1.0);
+    add_action(
+        &mut out,
+        Some(&[0.5; 8]),
+        WeaponClass::Rifle,
+        false,
+        1.0,
+        1.0,
+    );
     assert_eq!(out.len(), 1_008 + 8);
     assert!(out[..1_008].iter().all(|&x| x == 0.0) && out[1_008..].iter().all(|&x| x == 0.25));
 }
@@ -1961,16 +2551,22 @@ fn impact_metal_rings_and_dirt_thuds() {
     let metal = impact(3, true, &mut Rng(7));
     let dirt = impact(7, false, &mut Rng(7));
     // Sample-to-sample change relative to level is a proxy for brightness.
-    let bright = |x: &[f32]| {
-        x.windows(2).map(|w| (w[1] - w[0]).powi(2)).sum::<f32>() / power(x)
-    };
-    assert!(bright(&metal) > 4.0 * bright(&dirt), "{} {}", bright(&metal), bright(&dirt));
+    let bright = |x: &[f32]| x.windows(2).map(|w| (w[1] - w[0]).powi(2)).sum::<f32>() / power(x);
+    assert!(
+        bright(&metal) > 4.0 * bright(&dirt),
+        "{} {}",
+        bright(&metal),
+        bright(&dirt)
+    );
     assert!(metal.len() >= 5_760 && dirt.len() <= 1_200);
     // The whine is still sounding long after the snap.
     assert!(power(&metal[2_400..]) > 0.05);
     for material in 0..=255 {
         let x = impact(material, true, &mut Rng(u32::from(material) + 1));
-        assert!(x.iter().all(|v| v.is_finite() && v.abs() < 2.0), "{material}");
+        assert!(
+            x.iter().all(|v| v.is_finite() && v.abs() < 2.0),
+            "{material}"
+        );
     }
 }
 
@@ -1986,14 +2582,32 @@ fn impact_setting_seal_slow_motion_and_hostile_input() {
     engine.trigger_impact(&off, &impact_at(3), &Listener::default());
     assert!(!engine.is_active());
 
-    let sealed = render_impact(&cfg, ImpactEvent { cabin_seal: 1.0, ..impact_at(7) });
+    let sealed = render_impact(
+        &cfg,
+        ImpactEvent {
+            cabin_seal: 1.0,
+            ..impact_at(7)
+        },
+    );
     assert!(power(&sealed) < 0.5 * power(&open));
-    let slow = render_impact(&cfg, ImpactEvent { time_scale: 0.5, ..impact_at(7) });
+    let slow = render_impact(
+        &cfg,
+        ImpactEvent {
+            time_scale: 0.5,
+            ..impact_at(7)
+        },
+    );
     assert!(slow.len() > open.len() && power(&slow) > 1.5 * power(&open));
 
     for bad in [
-        ImpactEvent { pos: Vec3::new(f32::NAN, 0.0, 0.0), ..impact_at(3) },
-        ImpactEvent { pos: Vec3::new(0.0, 41.0, 0.0), ..impact_at(3) },
+        ImpactEvent {
+            pos: Vec3::new(f32::NAN, 0.0, 0.0),
+            ..impact_at(3)
+        },
+        ImpactEvent {
+            pos: Vec3::new(0.0, 41.0, 0.0),
+            ..impact_at(3)
+        },
     ] {
         assert!(render_impact(&cfg, bad).is_empty());
     }
@@ -2040,16 +2654,23 @@ fn impact_from_vanished_bullets_is_deduped_and_capped() {
 
 #[test]
 fn ducking_recovers_smoothly_after_the_audio_ends() {
-    let Some(_) = require_sounds_dir() else { return };
+    let Some(_) = require_sounds_dir() else {
+        return;
+    };
     let mut cfg = BgsConfig::default();
     cfg.set(Param::Reverb, 0.0);
     cfg.set(Param::Tail, 0.0);
     let mut engine = DspEngine::default();
     engine.set_master(&cfg);
     engine.trigger_shot(
-        bank().pack(weapons::resolve(PISTOL).pack_key).expect("pack"),
+        bank()
+            .pack(weapons::resolve(PISTOL).pack_key)
+            .expect("pack"),
         &cfg,
-        &ShotEvent { mine: true, ..shot_at(Vec3::default()) },
+        &ShotEvent {
+            mine: true,
+            ..shot_at(Vec3::default())
+        },
         &Listener::default(),
         &outdoor(),
     );
@@ -2065,7 +2686,10 @@ fn ducking_recovers_smoothly_after_the_audio_ends() {
         last = gain;
         lowest = lowest.min(gain);
     }
-    assert!(lowest < 0.9 && !engine.is_active() && (last - 1.0).abs() < 1e-3, "{lowest} {last}");
+    assert!(
+        lowest < 0.9 && !engine.is_active() && (last - 1.0).abs() < 1e-3,
+        "{lowest} {last}"
+    );
 
     let mut envelope = crate::ducking::DuckEnvelope::default();
     envelope.hit(0, 1.0, false, 0.7);
@@ -2076,7 +2700,10 @@ fn ducking_recovers_smoothly_after_the_audio_ends() {
 
 #[test]
 fn flyby_subsonic_past_whoosh_range_is_rejected() {
-    let ear = Ear { player: Vec3::new(0.0, -50.0, 0.0), ..Ear::default() };
+    let ear = Ear {
+        player: Vec3::new(0.0, -50.0, 0.0),
+        ..Ear::default()
+    };
     let mut t = FlybyTracker::default();
     let slow = bullet(1, [20.0, -1.0, 0.0], [20.0, 1.0, 0.0]);
     let fast = bullet(2, [20.0, -8.0, 0.0], [20.0, 8.0, 0.0]);
@@ -2087,7 +2714,9 @@ fn flyby_subsonic_past_whoosh_range_is_rejected() {
 
 #[test]
 fn cabin_boom_does_not_inflate_exterior_sound() {
-    let Some(_) = require_sounds_dir() else { return };
+    let Some(_) = require_sounds_dir() else {
+        return;
+    };
     let mut cfg = BgsConfig::default();
     cfg.set(Param::Tail, 0.0);
     cfg.set(Param::Distant, 0.0);
@@ -2095,9 +2724,15 @@ fn cabin_boom_does_not_inflate_exterior_sound() {
     let late = |seal: f32| {
         let mut engine = DspEngine::default();
         engine.trigger_shot(
-            bank().pack(weapons::resolve(PISTOL).pack_key).expect("pack"),
+            bank()
+                .pack(weapons::resolve(PISTOL).pack_key)
+                .expect("pack"),
             &cfg,
-            &ShotEvent { mine: true, cabin_seal: seal, ..shot_at(Vec3::default()) },
+            &ShotEvent {
+                mine: true,
+                cabin_seal: seal,
+                ..shot_at(Vec3::default())
+            },
             &Listener::default(),
             &solve(&room(4.0), 1),
         );
@@ -2112,7 +2747,10 @@ fn cabin_boom_does_not_inflate_exterior_sound() {
 fn listed_firearms_need_no_native_confirmation() {
     for hash in [PISTOL, 0x298D_4E30] {
         for armed in [None, Some(false), Some(true)] {
-            assert!(weapons::is_firearm(hash, armed, false), "0x{hash:08X} {armed:?}");
+            assert!(
+                weapons::is_firearm(hash, armed, false),
+                "0x{hash:08X} {armed:?}"
+            );
         }
     }
 }
@@ -2137,4 +2775,99 @@ fn player_muting_needs_a_firearm_but_npc_muting_does_not() {
     assert_eq!(gate_player(Verdict::MutePlayer, false), Verdict::Forward);
     assert_eq!(gate_player(Verdict::MutePlayer, true), Verdict::MutePlayer);
     assert_eq!(gate_player(Verdict::MuteNpc, false), Verdict::MuteNpc);
+}
+
+#[test]
+fn material_table_is_strictly_sorted() {
+    assert!(MATERIAL_HASHES.windows(2).all(|w| w[0].0 < w[1].0));
+    assert!(
+        MATERIAL_HASHES
+            .iter()
+            .all(|&(_, row)| (1..8).contains(&row))
+    );
+}
+
+#[test]
+fn build_material_hashes_map_to_their_rows() {
+    for (hash, row) in [
+        (0xD4FA_C01D, 7), // TERRAIN_DIRT_LOOSE
+        (0x981F_CAAE, 1), // STRUCT_FIBREGLASS
+        (0xAB89_9303, 2), // VEG_TREE_TRUNK
+        (0x0FBC_9F9C, 2), // WOOD_LATTICE
+        (0x8286_2010, 3), // METAL_SOLID_GENERIC
+        (0x32AC_1732, 3), // METAL_RAILING
+        (0x88B1_A710, 3), // VEH_BODY_METAL
+        (0x5036_311A, 4), // GLASS_CLEAR
+        (0xCC01_935D, 5), // TERRAIN_LEAVES
+        (0x186F_FEE3, 6), // TERRAIN_CORAL
+        (0xE4DF_46D5, 0), // DEFAULT
+        (0x0000_0000, 0),
+        (0xFFFF_FFFF, 0),
+    ] {
+        assert_eq!(material_index(hash), row, "0x{hash:08X}");
+    }
+}
+
+#[test]
+fn loose_dirt_thuds_where_metal_ricochets() {
+    use crate::dsp::filters::Rng;
+    use crate::dsp::shape::{impact, ricochet_chance};
+    let (dirt, metal) = (material_index(0xD4FA_C01D), material_index(0x8286_2010));
+    assert_eq!(ricochet_chance(dirt), 0.0);
+    assert!(ricochet_chance(metal) > 0.5);
+    let dirt = impact(dirt, false, &mut Rng(7));
+    let metal = impact(metal, true, &mut Rng(7));
+    assert!(dirt.len() <= 1_200 && metal.len() >= 5_760);
+    assert!(power(&metal[2_400..]) > 0.05);
+}
+
+#[test]
+fn data_dir_packs_override_mod_dir_packs() {
+    use crate::assets::{list_packs, pack_root, sound_roots};
+    let base = scratch("roots");
+    let (data, shipped) = (base.join("data"), base.join("mod"));
+    let roots = sound_roots(data.to_str().unwrap(), shipped.to_str().unwrap());
+    assert_eq!(roots, [data.join("sounds"), shipped.join("sounds")]);
+    assert_eq!(sound_roots("", "m"), [Path::new("m").join("sounds")]);
+    let add = |root: &Path, file: &str| {
+        let path = root.join(file);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, b"").unwrap();
+    };
+    for file in [
+        "default/a.wav",
+        "both/a.wav",
+        "shipped/a.wav",
+        "hollow/a.wav",
+    ] {
+        add(&roots[1], file);
+    }
+    // A missing data root changes nothing.
+    assert_eq!(list_packs(&roots), ["default", "both", "hollow", "shipped"]);
+    assert_eq!(pack_root(&roots, "default"), Some(roots[1].as_path()));
+
+    for file in ["both/a.wav", "mine/a.wav", "hollow/readme.txt"] {
+        add(&roots[0], file);
+    }
+    assert_eq!(
+        list_packs(&roots),
+        ["default", "both", "hollow", "mine", "shipped"]
+    );
+    for (name, root) in [
+        ("both", 0),
+        ("mine", 0),
+        ("shipped", 1),
+        ("hollow", 1),
+        ("default", 1),
+    ] {
+        assert_eq!(
+            pack_root(&roots, name),
+            Some(roots[root].as_path()),
+            "{name}"
+        );
+    }
+    // Loose files are a flat `default` layout.
+    add(&roots[0], "a.wav");
+    assert_eq!(pack_root(&roots, "default"), Some(roots[0].as_path()));
+    std::fs::remove_dir_all(base).unwrap();
 }

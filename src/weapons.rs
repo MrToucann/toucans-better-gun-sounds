@@ -35,7 +35,9 @@ impl WeaponClass {
     }
 
     pub fn parse(text: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|c| c.name().eq_ignore_ascii_case(text.trim()))
+        Self::ALL
+            .into_iter()
+            .find(|c| c.name().eq_ignore_ascii_case(text.trim()))
     }
 
     pub const fn default_pack(self) -> &'static str {
@@ -78,7 +80,12 @@ const fn w(
     class: WeaponClass,
     display_name: &'static str,
 ) -> WeaponInfo {
-    WeaponInfo { weapon_hash, pack_key, class, display_name }
+    WeaponInfo {
+        weapon_hash,
+        pack_key,
+        class,
+        display_name,
+    }
 }
 
 use WeaponClass::{Lmg, Pistol, Revolver, Rifle, Shotgun, Smg, Sniper};
@@ -117,7 +124,12 @@ pub const WEAPONS: [WeaponInfo; 53] = [
     w(0x7708_0F3E, "rifle_B", Rifle, "Wortham W-14"),
     w(0x5694_B416, "pistol_B", Pistol, "Wortham W-22"),
     w(0x73C0_E6BD, "shotgun_A", Shotgun, "Fortune & Son Gorse 425"),
-    w(0xF238_661C, "shotgun_A", Shotgun, "Fortune & Son Moreland 850"),
+    w(
+        0xF238_661C,
+        "shotgun_A",
+        Shotgun,
+        "Fortune & Son Moreland 850",
+    ),
     w(0x2E40_179C, "shotgun_C", Shotgun, "Girardi AZ1200"),
     w(0xA4C5_1AAE, "shotgun_A", Shotgun, "Girardi Super400"),
     w(0x218C_BD7D, "shotgun_C", Shotgun, "Girardi Verro"),
@@ -134,7 +146,12 @@ pub const WEAPONS: [WeaponInfo; 53] = [
     w(0xC4E9_D4ED, "sniper_A", Sniper, "Shrewsbury SMS-01"),
     w(0xD188_2243, "lmg_A", Lmg, "AdB M350"),
     w(0xF2FB_85F4, "lmg_B", Lmg, "Goodwin LMG 6"),
-    w(0xA13B_CF8E, "rifle_A", Rifle, "Assault Rifle (Story Version)"),
+    w(
+        0xA13B_CF8E,
+        "rifle_A",
+        Rifle,
+        "Assault Rifle (Story Version)",
+    ),
     w(0x7F02_43FE, "pistol_A", Pistol, "Pistol (Story Version)"),
     w(0xE33B_F980, "shotgun_A", Shotgun, "Shotgun (Story Version)"),
 ];
@@ -147,7 +164,11 @@ pub fn lookup(hash: u32) -> Option<&'static WeaponInfo> {
 
 /// Whether a "shooting" ped holds a gun: a listed or user-overridden weapon,
 /// or one the game reports as a firearm. Throwables and melee are neither.
-pub fn is_firearm(weapon_hash: u32, armed_with_gun: Option<bool>, has_custom_override: bool) -> bool {
+pub fn is_firearm(
+    weapon_hash: u32,
+    armed_with_gun: Option<bool>,
+    has_custom_override: bool,
+) -> bool {
     weapon_hash != 0
         && (lookup(weapon_hash).is_some() || has_custom_override || armed_with_gun.unwrap_or(false))
 }

@@ -11,8 +11,20 @@ use crate::weapons::WeaponClass;
 pub const RATE: u32 = 48_000;
 
 pub const PACKS: [&str; 14] = [
-    "pistol_A", "pistol_B", "revolver_A", "smg_A", "smg_B", "shotgun_A", "shotgun_B", "shotgun_C",
-    "rifle_A", "rifle_B", "sniper_A", "sniper_B", "lmg_A", "lmg_B",
+    "pistol_A",
+    "pistol_B",
+    "revolver_A",
+    "smg_A",
+    "smg_B",
+    "shotgun_A",
+    "shotgun_B",
+    "shotgun_C",
+    "rifle_A",
+    "rifle_B",
+    "sniper_A",
+    "sniper_B",
+    "lmg_A",
+    "lmg_B",
 ];
 
 pub struct Wav {
@@ -36,7 +48,12 @@ pub fn parse_wav(data: &[u8]) -> Result<Wav, String> {
             .ok_or("truncated chunk")?;
         match &data[at..at + 4] {
             b"fmt " if len >= 16 => {
-                format = Some((u16_at(body, 0), u16_at(body, 2), u32_at(body, 4), u16_at(body, 14)));
+                format = Some((
+                    u16_at(body, 0),
+                    u16_at(body, 2),
+                    u32_at(body, 4),
+                    u16_at(body, 14),
+                ));
             }
             b"data" => pcm = Some(body),
             _ => {}
@@ -45,7 +62,9 @@ pub fn parse_wav(data: &[u8]) -> Result<Wav, String> {
     }
     let (tag, channels, rate, bits) = format.ok_or("missing fmt chunk")?;
     if tag != 1 || bits != 16 || !(1..=2).contains(&channels) {
-        return Err(format!("unsupported format: tag {tag}, {bits} bit, {channels} ch"));
+        return Err(format!(
+            "unsupported format: tag {tag}, {bits} bit, {channels} ch"
+        ));
     }
     let pcm = pcm.ok_or("missing data chunk")?;
     if !pcm.len().is_multiple_of(2 * usize::from(channels)) {
@@ -60,7 +79,11 @@ pub fn parse_wav(data: &[u8]) -> Result<Wav, String> {
     if samples.len() < usize::from(channels) {
         return Err("empty data chunk".into());
     }
-    Ok(Wav { rate, channels, samples })
+    Ok(Wav {
+        rate,
+        channels,
+        samples,
+    })
 }
 
 /// 24 kHz to 48 kHz: Catmull-Rom midpoints plus a gentle anti-imaging low-pass.
@@ -70,10 +93,11 @@ fn upsample_2x(input: &[[f32; 2]]) -> Vec<[f32; 2]> {
     let mut out = Vec::with_capacity(input.len() * 2);
     for i in 0..input.len() as isize {
         let (p0, p1, p2, p3) = (at(i - 1), at(i), at(i + 1), at(i + 2));
-        let mid: [f32; 2] =
-            std::array::from_fn(|c| (9.0 * (p1[c] + p2[c]) - p0[c] - p3[c]) / 16.0);
+        let mid: [f32; 2] = std::array::from_fn(|c| (9.0 * (p1[c] + p2[c]) - p0[c] - p3[c]) / 16.0);
         for frame in [p1, mid] {
-            out.push(std::array::from_fn(|c| lpf[c].low(frame[c]).clamp(-1.0, 1.0)));
+            out.push(std::array::from_fn(|c| {
+                lpf[c].low(frame[c]).clamp(-1.0, 1.0)
+            }));
         }
     }
     out
@@ -140,7 +164,10 @@ fn load_mech(dir: &Path, pack: &str, levels: &HashMap<String, f32>) -> Option<Ve
         .flatten()
         .filter_map(|e| e.file_name().into_string().ok())
         .filter_map(|n| n.strip_suffix(".wav").map(str::to_owned))
-        .filter(|n| n.strip_prefix("mech_").is_some_and(|s| WeaponClass::parse(s).is_none()))
+        .filter(|n| {
+            n.strip_prefix("mech_")
+                .is_some_and(|s| WeaponClass::parse(s).is_none())
+        })
         .collect();
     generic.sort();
     [format!("{pack}_mech"), format!("mech_{class}")]
@@ -162,7 +189,9 @@ fn parse_levels(text: &str) -> HashMap<String, f32> {
             let mut fields = line.split_whitespace();
             let name = fields.next()?;
             let level: f32 = fields.next()?.parse().ok()?;
-            level.is_finite().then(|| (name.to_string(), level.clamp(0.0, 1.0)))
+            level
+                .is_finite()
+                .then(|| (name.to_string(), level.clamp(0.0, 1.0)))
         })
         .collect()
 }
@@ -170,7 +199,11 @@ fn parse_levels(text: &str) -> HashMap<String, f32> {
 /// `<root>/<name>`, or `<root>` itself for a flat default layout.
 fn pack_dir(root: &Path, name: &str) -> PathBuf {
     let dir = root.join(name);
-    if dir.is_dir() || name != "default" { dir } else { root.to_path_buf() }
+    if dir.is_dir() || name != "default" {
+        dir
+    } else {
+        root.to_path_buf()
+    }
 }
 
 fn load_clip(dir: &Path, name: &str, levels: &HashMap<String, f32>) -> Result<Wav, String> {
@@ -179,7 +212,11 @@ fn load_clip(dir: &Path, name: &str, levels: &HashMap<String, f32>) -> Result<Wa
     let mut wav = parse_wav(&data).map_err(|e| format!("{name}: {e}"))?;
     // Clips are stored full scale; the factor (<= 1) restores the authored level.
     // Tails ignore `levels.txt`; `normalize_tail` sets their level.
-    let gain = if name.ends_with("_tail") { 1.0 } else { levels.get(name).copied().unwrap_or(1.0) };
+    let gain = if name.ends_with("_tail") {
+        1.0
+    } else {
+        levels.get(name).copied().unwrap_or(1.0)
+    };
     wav.samples.iter_mut().for_each(|s| *s *= gain);
     Ok(wav)
 }
@@ -193,13 +230,21 @@ fn normalize_tail(pack: &str, tail: &mut [[f32; 2]]) {
     if tail.len() <= start {
         (start, end) = (0, tail.len());
     }
-    let sum: f64 = tail[start..end].iter().flatten().map(|&x| f64::from(x) * f64::from(x)).sum();
+    let sum: f64 = tail[start..end]
+        .iter()
+        .flatten()
+        .map(|&x| f64::from(x) * f64::from(x))
+        .sum();
     let rms = (sum / ((end - start) * 2).max(1) as f64).sqrt();
     let gain = ((0.00095 * f64::from(scale)) / (rms + 1e-6)) as f32;
     tail.iter_mut().flatten().for_each(|x| *x *= gain);
 }
 
-fn load_tail(dir: &Path, pack: &str, levels: &HashMap<String, f32>) -> Result<Vec<[f32; 2]>, String> {
+fn load_tail(
+    dir: &Path,
+    pack: &str,
+    levels: &HashMap<String, f32>,
+) -> Result<Vec<[f32; 2]>, String> {
     let wav = load_clip(dir, &format!("{pack}_tail"), levels)?;
     let frames: Vec<[f32; 2]> = wav
         .samples
@@ -213,22 +258,45 @@ fn load_tail(dir: &Path, pack: &str, levels: &HashMap<String, f32>) -> Result<Ve
     }
 }
 
-/// Pack choices under `sounds/`: `default` first, then every other folder holding sounds.
-pub fn list_packs(root: &Path) -> Vec<String> {
-    let mut names: Vec<String> = fs::read_dir(root)
+fn holds_sounds(dir: &Path) -> bool {
+    fs::read_dir(dir)
         .into_iter()
         .flatten()
         .flatten()
-        .filter(|e| e.path().is_dir())
+        .any(|f| f.path().extension().is_some_and(|x| x == "wav"))
+}
+
+/// The `sounds/` roots, highest priority first: the data folder's, which launcher updates keep,
+/// then the mod's. An empty path means the host gave no such folder.
+pub fn sound_roots(data_dir: &str, mod_dir: &str) -> Vec<PathBuf> {
+    [data_dir, mod_dir]
+        .into_iter()
+        .filter(|dir| !dir.is_empty())
+        .map(|dir| Path::new(dir).join("sounds"))
+        .collect()
+}
+
+/// The first root holding sounds for `name`, else the last root, so that a failed load names it.
+pub fn pack_root<'a>(roots: &'a [PathBuf], name: &str) -> Option<&'a Path> {
+    roots
+        .iter()
+        .find(|root| holds_sounds(&pack_dir(root, name)))
+        .or_else(|| roots.last())
+        .map(PathBuf::as_path)
+}
+
+/// Pack choices under the `sounds/` roots: `default` first, then every other folder holding
+/// sounds, each name once.
+pub fn list_packs(roots: &[PathBuf]) -> Vec<String> {
+    let mut names: Vec<String> = roots
+        .iter()
+        .flat_map(|root| fs::read_dir(root).into_iter().flatten().flatten())
+        .filter(|e| holds_sounds(&e.path()))
         .filter_map(|e| e.file_name().into_string().ok())
         .filter(|n| n != "default" && crate::config::valid_name(n))
-        .filter(|n| {
-            fs::read_dir(root.join(n)).into_iter().flatten().flatten().any(|f| {
-                f.path().extension().is_some_and(|x| x == "wav")
-            })
-        })
         .collect();
     names.sort();
+    names.dedup();
     names.insert(0, "default".into());
     names
 }
@@ -263,11 +331,19 @@ impl AssetBank {
             };
             normalize_tail(pack, &mut tail);
             let mech = load_mech(&dir, pack, &levels);
-            let loaded = Pack { shots, tail: tail.into(), tail_is_fallback, mech };
+            let loaded = Pack {
+                shots,
+                tail: tail.into(),
+                tail_is_fallback,
+                mech,
+            };
             packs.insert(pack.to_string(), Arc::new(loaded));
         }
         // As in BGS, `sniper_A` plays `sniper_B`'s tail.
-        let shared = packs.get("sniper_B").map(|p| p.tail.clone()).filter(|t| !t.is_empty());
+        let shared = packs
+            .get("sniper_B")
+            .map(|p| p.tail.clone())
+            .filter(|t| !t.is_empty());
         if let (Some(tail), Some(pack)) = (shared, packs.get_mut("sniper_A")) {
             let pack = Arc::make_mut(pack);
             (pack.tail, pack.tail_is_fallback) = (tail, false);

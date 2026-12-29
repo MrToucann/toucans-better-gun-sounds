@@ -49,7 +49,11 @@ impl DuckEnvelope {
         if self.hits.len() >= MAX_HITS {
             self.hits.remove(0);
         }
-        self.hits.push(Hit { start, dip_db, recovery: recovery * FS });
+        self.hits.push(Hit {
+            start,
+            dip_db,
+            recovery: recovery * FS,
+        });
     }
 
     /// True until every scheduled dip has recovered.
@@ -64,7 +68,8 @@ impl DuckEnvelope {
     /// Gain at mixer frame `now`; finished dips are dropped.
     pub fn gain_at(&mut self, now: u64) -> f32 {
         let attack = ATTACK_S * FS;
-        self.hits.retain(|h| (now.saturating_sub(h.start) as f32) < attack + h.recovery);
+        self.hits
+            .retain(|h| (now.saturating_sub(h.start) as f32) < attack + h.recovery);
         let deepest = self
             .hits
             .iter()
@@ -91,11 +96,17 @@ pub fn publish(to: &AtomicU32, gain: f32) {
 /// Scales one interleaved packet in place. Gain only, no filtering, so the game's bullet
 /// impacts keep their top end.
 pub fn apply(samples: &mut [f32], gain: f32) {
-    let gain = if gain.is_finite() { gain.clamp(MIN_GAIN, 1.0) } else { 1.0 };
+    let gain = if gain.is_finite() {
+        gain.clamp(MIN_GAIN, 1.0)
+    } else {
+        1.0
+    };
     if (1.0 - gain).abs() < 1e-4 {
         return;
     }
-    samples.iter_mut().for_each(|x| *x = if x.is_finite() { *x * gain } else { 0.0 });
+    samples
+        .iter_mut()
+        .for_each(|x| *x = if x.is_finite() { *x * gain } else { 0.0 });
 }
 
 /// APU tap. The host passes a stream id as `rate` and a frame count as `sample_count`.
@@ -121,6 +132,9 @@ pub unsafe extern "C" fn apu_tap(
             return;
         }
         // SAFETY: the host's buffer is exactly `len` floats.
-        apply(unsafe { std::slice::from_raw_parts_mut(samples, len) }, gain);
+        apply(
+            unsafe { std::slice::from_raw_parts_mut(samples, len) },
+            gain,
+        );
     }));
 }

@@ -12,7 +12,10 @@ pub struct OnePole {
 
 impl OnePole {
     pub fn new(cutoff_hz: f32) -> Self {
-        Self { a: 1.0 - (-TAU * cutoff_hz.min(0.45 * FS) / FS).exp(), z: 0.0 }
+        Self {
+            a: 1.0 - (-TAU * cutoff_hz.min(0.45 * FS) / FS).exp(),
+            z: 0.0,
+        }
     }
 
     pub fn low(&mut self, x: f32) -> f32 {
@@ -29,7 +32,11 @@ impl OnePole {
 
 /// BGS's feedback coefficient; 0 (bypass) from 19 kHz up.
 pub(crate) fn lp_a(fc: f32) -> f32 {
-    if fc >= 19_000.0 { 0.0 } else { (-TAU * fc / FS).exp() }
+    if fc >= 19_000.0 {
+        0.0
+    } else {
+        (-TAU * fc / FS).exp()
+    }
 }
 
 /// Two cascaded one-poles. The coefficient is passed per sample so it can sweep.
@@ -124,7 +131,11 @@ pub(crate) fn peaking(buf: &mut [f32], hz: f32, q: f32, gain_db: f32) {
     let (sin, cos) = (TAU * hz / FS).sin_cos();
     let alpha = sin / q;
     let a0 = 1.0 + alpha / amp;
-    let (b0, b1, b2) = ((1.0 + alpha * amp) / a0, -2.0 * cos / a0, (1.0 - alpha * amp) / a0);
+    let (b0, b1, b2) = (
+        (1.0 + alpha * amp) / a0,
+        -2.0 * cos / a0,
+        (1.0 - alpha * amp) / a0,
+    );
     let a2 = (1.0 - alpha / amp) / a0;
     let (mut s1, mut s2) = (0.0, 0.0);
     for x in buf {
@@ -146,7 +157,12 @@ pub(crate) struct LowShelf {
 
 impl LowShelf {
     pub(crate) fn new(gain_db: f32) -> Self {
-        let mut shelf = Self { b: [1.0, 0.0, 0.0], a: [0.0; 2], x: [0.0; 2], y: [0.0; 2] };
+        let mut shelf = Self {
+            b: [1.0, 0.0, 0.0],
+            a: [0.0; 2],
+            x: [0.0; 2],
+            y: [0.0; 2],
+        };
         shelf.set_gain(gain_db);
         shelf
     }

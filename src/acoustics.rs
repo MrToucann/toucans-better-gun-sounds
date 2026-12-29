@@ -44,31 +44,101 @@ pub const fn joaat(name: &str) -> u32 {
     hash.wrapping_add(hash << 15)
 }
 
-macro_rules! hashes {
-    ($($name:literal)*) => { &[$(const { joaat($name) }),*] };
-}
-
-/// Surface names per material index (index 0 is the fallback). GTA `materials.dat` naming;
-/// not yet verified against the hashes this title returns.
-const MATERIAL_NAMES: [(u8, &[u32]); 7] = [
-    (1, hashes!("brick" "breeze_block" "plaster_solid" "plaster_brittle")),
-    (2, hashes!("wood_solid_small" "wood_solid_medium" "wood_solid_large" "wood_solid_polished"
-        "wood_floor_dusty" "wood_hollow_small" "wood_hollow_medium" "wood_hollow_large" "tree_bark")),
-    (3, hashes!("metal_solid_small" "metal_solid_medium" "metal_solid_large" "metal_hollow_small"
-        "metal_hollow_medium" "metal_hollow_large" "metal_chainlink_small" "metal_chainlink_large"
-        "metal_corrugated_iron" "metal_grille" "metal_railing" "metal_duct" "car_metal")),
-    (4, hashes!("glass_shoot_through" "glass_bulletproof" "glass_opaque" "perspex"
-        "car_glass_weak" "car_glass_medium" "car_glass_strong")),
-    (5, hashes!("bushes" "leaves" "twigs" "cloth" "carpet_solid" "foam" "hay")),
-    (6, hashes!("tarmac" "tarmac_painted" "tarmac_pothole" "stone" "cobblestone" "marble"
-        "paving_slab")),
-    (7, hashes!("grass" "grass_long" "grass_short" "sand_loose" "sand_compact" "sand_wet" "soil"
-        "clay_hard" "clay_soft" "dirt_track" "mud_hard" "mud_soft" "gravel_small" "gravel_large")),
+/// `(material hash, row of [`MATERIALS`])`, sorted by hash. Hashes that belong on row 0
+/// (concrete, the fallback) are left out.
+///
+/// From `src/engine/game_tables.h` of `Kepyyy/BGS-Better-Gun-Sounds` (MIT, see `LICENSE-BGS`),
+/// build 1.0.2.1. Its fences go by what they are made of, and the metal parts it ignores on
+/// vehicles and weapons count as metal here.
+#[rustfmt::skip]
+pub const MATERIAL_HASHES: &[(u32, u8)] = &[
+    (0x01BD9831, 2), (0x01FBFB75, 1), (0x0204E9C3, 4), (0x03983044, 1), (0x03A8480D, 6),
+    (0x060B9D93, 6), (0x06ACE0E4, 3), (0x070449D2, 7), (0x084DFE47, 2), (0x085CE858, 5),
+    (0x08F80477, 3), (0x09AE2623, 3), (0x09CE299B, 3), (0x0ADD9344, 3), (0x0AF067E7, 7),
+    (0x0BB120B5, 3), (0x0BE5F1E4, 3), (0x0CB1BD12, 7), (0x0D99D47D, 7), (0x0DA622A9, 7),
+    (0x0FBC9F9C, 2), (0x10009370, 7), (0x107E4EA7, 7), (0x10B6FB4D, 7), (0x10C4BCF0, 7),
+    (0x10DA4C15, 7), (0x10ED8F6D, 7), (0x10FA3D61, 7), (0x112BB67E, 5), (0x13C502D8, 5),
+    (0x145D4058, 7), (0x14899437, 4), (0x14BAF95C, 7), (0x160D084A, 3), (0x1639FF90, 6),
+    (0x177B2339, 3), (0x17C58D44, 1), (0x183CCE40, 6), (0x1866B56D, 7), (0x186FFEE3, 6),
+    (0x194B68DD, 1), (0x1A7119E9, 7), (0x1AB9A384, 6), (0x1B38BFB0, 7), (0x1B9056DF, 7),
+    (0x1C83D9D0, 3), (0x1DCCA2FB, 6), (0x1DEA481B, 7), (0x1F7C264F, 6), (0x2117AFD1, 7),
+    (0x218E54FC, 7), (0x2213C005, 7), (0x224D9872, 7), (0x22A0F399, 7), (0x237230E5, 7),
+    (0x243C5401, 3), (0x24F4E2A1, 3), (0x2553ABA7, 7), (0x259403B4, 7), (0x26FAA405, 5),
+    (0x28778243, 5), (0x29C36688, 3), (0x2A5DFE52, 7), (0x2B5759EA, 7), (0x2BB16F10, 5),
+    (0x2BB6ED30, 1), (0x2BBABE1A, 2), (0x2C93F04C, 7), (0x2D01666A, 7), (0x2E20C734, 7),
+    (0x2E6BE4CB, 3), (0x2F1B34CC, 1), (0x2F1DF9E6, 3), (0x2F1F5026, 7), (0x2FF19E3F, 7),
+    (0x3147D27C, 6), (0x32AC1732, 3), (0x33104F16, 4), (0x33D6E760, 7), (0x34A5D7A0, 3),
+    (0x3542914F, 3), (0x35DB53EB, 6), (0x35FB8FEA, 2), (0x364880E5, 3), (0x367E73FA, 7),
+    (0x37A3977D, 6), (0x37A83FB5, 7), (0x3908D05B, 2), (0x398A0B40, 6), (0x3B080FA3, 7),
+    (0x3B24D1CA, 6), (0x3B2DB979, 7), (0x3BB22688, 6), (0x3BEC9BA4, 3), (0x3D1FAF1E, 7),
+    (0x3F597AF6, 7), (0x3F5FEBF3, 3), (0x3FBA1FB3, 6), (0x41325E51, 7), (0x41DB6EBE, 7),
+    (0x42606ADD, 3), (0x4261D5BA, 7), (0x43A9C5C4, 7), (0x43EE77D4, 7), (0x43F3E2A8, 5),
+    (0x44A1FC9D, 5), (0x44E921C3, 7), (0x4534E0B0, 6), (0x4563BE50, 7), (0x45B7E160, 7),
+    (0x469BF7CC, 7), (0x46A9A341, 6), (0x46C387D0, 6), (0x479DF770, 6), (0x47EFD615, 7),
+    (0x480F0DE4, 3), (0x4871E09D, 7), (0x489D9511, 7), (0x48E695C6, 7), (0x494A18A4, 5),
+    (0x4A153143, 7), (0x4AABF786, 5), (0x4AB28C2E, 7), (0x4B85DFD5, 7), (0x4BE946F4, 7),
+    (0x4D38420F, 3), (0x4EAD8845, 7), (0x4EC26AA0, 7), (0x4EEA6761, 3), (0x4FA1C94C, 7),
+    (0x4FD1BBAD, 7), (0x4FF2B746, 7), (0x502DF724, 7), (0x5036311A, 4), (0x50735CE5, 7),
+    (0x508BFF82, 7), (0x5169E94D, 7), (0x520BF466, 6), (0x5219CDFC, 6), (0x52319CC8, 2),
+    (0x52F42E26, 7), (0x539ADF2F, 2), (0x54AE376A, 5), (0x54D5877E, 7), (0x56CBBE24, 7),
+    (0x5717DB6E, 7), (0x572BB91F, 7), (0x57F1A771, 3), (0x5801750C, 6), (0x581E2641, 1),
+    (0x58C0252E, 3), (0x58F8DA94, 7), (0x594F3AE2, 3), (0x59F4A3F0, 7), (0x5BFA2ABE, 7),
+    (0x5D043ECD, 3), (0x5D634112, 7), (0x5D985C6E, 3), (0x5E640B77, 7), (0x5F53FAFD, 7),
+    (0x6144D554, 5), (0x62262BE9, 7), (0x62372291, 5), (0x62C39B2F, 1), (0x63780552, 7),
+    (0x63E0CEAB, 3), (0x657F3A1B, 7), (0x66D49191, 3), (0x68304F09, 3), (0x69872053, 3),
+    (0x6A17C1C7, 1), (0x6A3C1CD6, 3), (0x6AFA0A2F, 7), (0x6B2C5157, 7), (0x6C567354, 7),
+    (0x6C70DCA9, 7), (0x6CC1FE1F, 7), (0x6CF269CC, 3), (0x6DDB0DA6, 7), (0x6EE9F1C9, 3),
+    (0x6FB8EBF5, 7), (0x70A83374, 7), (0x72DE304C, 3), (0x7399ABD6, 2), (0x7435CC01, 3),
+    (0x754E75AA, 6), (0x76A6D34C, 5), (0x771F17BA, 5), (0x780614A5, 7), (0x781C4292, 7),
+    (0x799844BF, 7), (0x7B6F141D, 7), (0x7B6FD43D, 3), (0x7BCCD4A3, 3), (0x7BEAE8B3, 2),
+    (0x7C04B12E, 7), (0x7C6557C2, 7), (0x7EAECF6F, 1), (0x7FE26A77, 7), (0x80169A5E, 7),
+    (0x80EBFFED, 4), (0x811EA70C, 5), (0x813CB7BB, 7), (0x82862010, 3), (0x82DD49D9, 1),
+    (0x83A083B8, 5), (0x83F6E1FE, 7), (0x84F080FB, 2), (0x852961FE, 7), (0x8606EF57, 5),
+    (0x86414CD8, 7), (0x867B8C44, 7), (0x87391D28, 6), (0x875B4288, 1), (0x88B1A710, 3),
+    (0x89903E46, 7), (0x89F8247E, 3), (0x8B124E11, 7), (0x8B728809, 7), (0x8BC38D47, 2),
+    (0x8BF05BD9, 7), (0x8C1150E1, 7), (0x8D733F42, 7), (0x90303896, 4), (0x907013B5, 1),
+    (0x911DAC64, 7), (0x914285F3, 7), (0x915992C6, 5), (0x9201B3D3, 3), (0x927149FE, 7),
+    (0x935CEDDE, 7), (0x93A0E045, 6), (0x93AA6EBD, 3), (0x93DFA85A, 7), (0x942180D9, 7),
+    (0x946DCE97, 3), (0x94AE39D9, 1), (0x97FB73B0, 7), (0x981FCAAE, 1), (0x982670B6, 7),
+    (0x992D4FD9, 3), (0x9950C2AF, 5), (0x99C941FC, 4), (0x9A239F90, 1), (0x9A53A7B2, 6),
+    (0x9AFC2EFD, 7), (0x9B0B17C2, 4), (0x9CCA7FE9, 7), (0x9F507FDC, 7), (0xA00E8196, 3),
+    (0xA1C67874, 7), (0xA2500E94, 3), (0xA3DD6F28, 1), (0xA4AC8E96, 7), (0xA50FE0B2, 6),
+    (0xA51B3F77, 5), (0xA528B454, 7), (0xA52FBE3C, 1), (0xA5AAE4CF, 3), (0xA7DB8BB7, 7),
+    (0xA8090702, 1), (0xA82A0954, 4), (0xA98D5CC7, 1), (0xAA391697, 7), (0xAA43D6BA, 2),
+    (0xAB7B54F8, 3), (0xAB899303, 2), (0xABA0C271, 1), (0xABC64CA4, 7), (0xABED60D8, 6),
+    (0xAE6A27D8, 6), (0xAE72CD8C, 7), (0xAEA44CA5, 3), (0xAF2001EA, 2), (0xAF32DD1D, 7),
+    (0xAFCAD6D4, 7), (0xAFE1FA1C, 7), (0xAFE29C56, 7), (0xB03347A3, 1), (0xB1BC8493, 7),
+    (0xB28B3F3D, 5), (0xB312CE26, 5), (0xB3575332, 3), (0xB408EEAE, 5), (0xB5E74207, 5),
+    (0xB777AD24, 3), (0xB7D54C50, 7), (0xB8DEF8CE, 6), (0xB8E492C0, 2), (0xB941D12C, 7),
+    (0xB99FFEF0, 7), (0xBA00097B, 2), (0xBA604EFE, 7), (0xBBC5C182, 7), (0xBC101D98, 1),
+    (0xBD6A0C22, 7), (0xBD922B3B, 3), (0xBDDEE184, 7), (0xBE999BAF, 1), (0xBEAD3BA6, 7),
+    (0xC044F036, 1), (0xC0527C37, 7), (0xC092EF2A, 6), (0xC0F51DF3, 7), (0xC17E03C8, 2),
+    (0xC19D5222, 7), (0xC24E8B81, 7), (0xC2870C10, 7), (0xC33E9F38, 2), (0xC38EA058, 3),
+    (0xC4335D1B, 6), (0xC4BA88D4, 5), (0xC55231CE, 4), (0xC621CDA1, 5), (0xC66BE8CD, 4),
+    (0xC7FD3D56, 7), (0xC88F3ED4, 7), (0xC8DCF9B1, 2), (0xC8E99AC8, 1), (0xCA848053, 7),
+    (0xCA9A8278, 6), (0xCB4DAA4F, 3), (0xCB916649, 2), (0xCC01935D, 5), (0xCC77CB76, 2),
+    (0xCD14181F, 3), (0xCD9DE7F2, 7), (0xCEC14A0B, 3), (0xCF8E004E, 7), (0xCFAFA81A, 7),
+    (0xCFCB44CE, 7), (0xCFDF8AC2, 2), (0xD033C773, 7), (0xD0EEE77B, 3), (0xD4703043, 2),
+    (0xD4FAC01D, 7), (0xD55E2B3C, 7), (0xD6858387, 7), (0xD702EA3D, 3), (0xD7472F3A, 5),
+    (0xD8E51A00, 6), (0xDB264F17, 6), (0xDB2F7568, 5), (0xDB6CA18A, 3), (0xDCDBF722, 4),
+    (0xDD39D1EB, 2), (0xDDBF0722, 1), (0xDF9DDEDB, 1), (0xDFA0FC3A, 6), (0xE08EBB9E, 7),
+    (0xE2089FEB, 7), (0xE2FF8DF7, 4), (0xE38AECD7, 7), (0xE38C68D7, 3), (0xE54DAFBB, 2),
+    (0xE5E210FE, 6), (0xE6197988, 1), (0xE691FFB8, 2), (0xE70C9C92, 6), (0xE759CF13, 7),
+    (0xE790411A, 1), (0xE9335767, 7), (0xE99FC5C3, 6), (0xEAF04E70, 7), (0xED7C48F0, 7),
+    (0xEE773373, 7), (0xEEB0A73B, 6), (0xEEE4F108, 7), (0xEF035B2F, 7), (0xEF77DCA6, 1),
+    (0xF02D905C, 7), (0xF0A8090B, 7), (0xF1712751, 5), (0xF1F1D301, 6), (0xF224C3C7, 7),
+    (0xF2D3C072, 7), (0xF35B4A28, 7), (0xF38D0C7F, 5), (0xF46DBC80, 7), (0xF4FC3EBF, 7),
+    (0xF4FE8F4F, 3), (0xF6EF3AFA, 5), (0xF7288F7C, 7), (0xF823E46A, 2), (0xF8C6A584, 7),
+    (0xFA37FEE6, 2), (0xFA486781, 6), (0xFA9FDB97, 7), (0xFAB51874, 7), (0xFBCCE6B6, 7),
+    (0xFBED7D6B, 2), (0xFC74642E, 7), (0xFC7A6169, 7), (0xFE2766DD, 1), (0xFE4A8C92, 7),
+    (0xFF7482A1, 7),
 ];
 
 /// Row of [`MATERIALS`] for a shape-test material hash.
 pub fn material_index(hash: u32) -> u8 {
-    MATERIAL_NAMES.iter().find(|(_, names)| names.contains(&hash)).map_or(0, |(index, _)| *index)
+    MATERIAL_HASHES
+        .binary_search_by_key(&hash, |&(h, _)| h)
+        .map_or(0, |i| MATERIAL_HASHES[i].1)
 }
 
 /// World position or direction (GTA axes: x east, y north, z up).
@@ -103,7 +173,11 @@ impl Vec3 {
     /// Zero stays zero.
     pub fn normalized(self) -> Self {
         let length = self.length();
-        if length > 1e-6 { self.scale(1.0 / length) } else { Self::default() }
+        if length > 1e-6 {
+            self.scale(1.0 / length)
+        } else {
+            Self::default()
+        }
     }
 
     fn cell(self, size: f32) -> [i32; 3] {
@@ -155,7 +229,11 @@ pub fn air_absorption_cutoff_hz(dist_m: f32, muffle_distance: f32) -> f32 {
 /// Air, wall and water muffling combined.
 pub fn combined_cutoff_hz(air_hz: f32, wall_hz: f32, underwater: bool) -> f32 {
     let cutoff = (air_hz * (wall_hz / OPEN_CUTOFF_HZ).min(1.0)).max(120.0);
-    if underwater { cutoff.min(UNDERWATER_CUTOFF_HZ) } else { cutoff }
+    if underwater {
+        cutoff.min(UNDERWATER_CUTOFF_HZ)
+    } else {
+        cutoff
+    }
 }
 
 /// Propagation delay at 343 m/s and 48 kHz.
@@ -195,7 +273,10 @@ pub struct RayScene {
 impl RayScene {
     /// Nothing probed: open air.
     pub fn open(origin: Vec3) -> Self {
-        Self { origin, ..Self::default() }
+        Self {
+            origin,
+            ..Self::default()
+        }
     }
 }
 
@@ -377,7 +458,11 @@ pub trait RayProbe {
 /// The menu's budget within 24..=96, halved for distant shots.
 pub fn adaptive_ray_count(budget: u32, dist_m: f32) -> u32 {
     let rays = budget.clamp(MIN_RAYS, MAX_RAYS);
-    if dist_m > 100.0 { (rays / 2).max(MIN_RAYS) } else { rays }
+    if dist_m > 100.0 {
+        (rays / 2).max(MIN_RAYS)
+    } else {
+        rays
+    }
 }
 
 type Key = ([i32; 3], [i32; 3], i32);
@@ -392,13 +477,22 @@ pub struct AcousticsCache {
 
 impl Default for AcousticsCache {
     fn default() -> Self {
-        Self { cells: HashMap::new(), cell_m: 3.0, ttl_s: 2.0, misses: 0 }
+        Self {
+            cells: HashMap::new(),
+            cell_m: 3.0,
+            ttl_s: 2.0,
+            misses: 0,
+        }
     }
 }
 
 impl AcousticsCache {
     fn key(&self, shooter: Vec3, listener: Vec3, interior_id: i32) -> Key {
-        (shooter.cell(self.cell_m), listener.cell(self.cell_m), interior_id)
+        (
+            shooter.cell(self.cell_m),
+            listener.cell(self.cell_m),
+            interior_id,
+        )
     }
 
     /// The live scene for these cells, without probing.

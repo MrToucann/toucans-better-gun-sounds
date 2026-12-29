@@ -11,8 +11,8 @@ use pengvin_mod::{Host, LogLevel};
 
 pub const MUTE_HOOK_RVA: usize = 0x04a_7680;
 pub const MUTE_HOOK_PROLOGUE: [u8; 17] = [
-    0x41, 0x57, 0x41, 0x56, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x81, 0xEC, 0xE0, 0x03,
-    0x00, 0x00,
+    0x41, 0x57, 0x41, 0x56, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x81, 0xEC, 0xE0, 0x03, 0x00,
+    0x00,
 ];
 pub const MUTE_META_RVA: usize = 0x04dd_3550;
 pub const MUTE_META_SIGNATURE: [u8; 16] = [
@@ -106,7 +106,11 @@ pub fn total_muted() -> u64 {
 
 /// Diagnostics: (detour calls, tag-9 calls, player sounds muted).
 pub fn mute_stats() -> (u64, u64, u64) {
-    (HOOK_CALLS.load(Ordering::Relaxed), TAG9_HITS.load(Ordering::Relaxed), player_muted())
+    (
+        HOOK_CALLS.load(Ordering::Relaxed),
+        TAG9_HITS.load(Ordering::Relaxed),
+        player_muted(),
+    )
 }
 
 fn category_of(sound_ref: u64) -> Option<u32> {
@@ -123,7 +127,11 @@ fn category_of(sound_ref: u64) -> Option<u32> {
     }
     // SAFETY: the signature was verified before the pointer was stored; same arguments as the title.
     // A hardware fault inside the lookup is caught by the host and leaves the sound alone.
-    let args = [mgr as u64, u64::from(sound_ref as u32), u64::from(META_KIND)];
+    let args = [
+        mgr as u64,
+        u64::from(sound_ref as u32),
+        u64::from(META_KIND),
+    ];
     let meta = unsafe { memory.call_win64(meta_fn, &args) }.ok()? as usize;
     if meta == 0 {
         return None;
@@ -215,14 +223,20 @@ pub fn install(host: Host) -> bool {
     }
     let _ = HOST.set(host);
     let fail = |reason: &str| {
-        host.log(LogLevel::Warn, &format!("gunshot muting unavailable: {reason}"));
+        host.log(
+            LogLevel::Warn,
+            &format!("gunshot muting unavailable: {reason}"),
+        );
         false
     };
     if matches(host, MUTE_META_RVA, &MUTE_META_SIGNATURE) {
         META.store(host.title_base() + MUTE_META_RVA, Ordering::Release);
     } else {
         // The fast-path sound reference still works without the lookup.
-        host.log(LogLevel::Warn, "MUTE_meta signature differs at +0x04dd3550; fast path only");
+        host.log(
+            LogLevel::Warn,
+            "MUTE_meta signature differs at +0x04dd3550; fast path only",
+        );
     }
     let target = host.title_base() + MUTE_HOOK_RVA;
     if !host.memory().is_readable(target, MUTE_HOOK_PROLOGUE.len()) {
@@ -240,8 +254,15 @@ pub fn install(host: Host) -> bool {
     if !ok {
         return fail("MUTE_hook +0x04a7680 refused (prologue differs or already hooked)");
     }
-    let meta = if META.load(Ordering::Relaxed) != 0 { "verified=+0x04dd3550" } else { "unavailable" };
-    host.log(LogLevel::Info, &format!("MUTE_hook attached=+0x04a7680, MUTE_meta {meta}"));
+    let meta = if META.load(Ordering::Relaxed) != 0 {
+        "verified=+0x04dd3550"
+    } else {
+        "unavailable"
+    };
+    host.log(
+        LogLevel::Info,
+        &format!("MUTE_hook attached=+0x04a7680, MUTE_meta {meta}"),
+    );
     true
 }
 
@@ -249,7 +270,10 @@ pub fn remove(host: Host) {
     set_gates(false, false, false);
     if ORIGINAL.load(Ordering::Acquire) != 0 {
         // SAFETY: gates are closed, so the detour only forwards while it is being removed.
-        unsafe { host.hooks().remove_detour(host.title_base() + MUTE_HOOK_RVA) };
+        unsafe {
+            host.hooks()
+                .remove_detour(host.title_base() + MUTE_HOOK_RVA)
+        };
     }
 }
 
@@ -290,7 +314,10 @@ impl ShotTrigger {
 
     /// Forgets history, ignoring pulses counted so far.
     pub fn reset(&mut self, muted: u64) {
-        *self = Self { seen_muted: muted, ..Self::default() };
+        *self = Self {
+            seen_muted: muted,
+            ..Self::default()
+        };
     }
 
     /// Muted sounds counted up to the last update.
@@ -304,12 +331,16 @@ impl ShotTrigger {
         if pulse {
             self.last_pulse_s = Some(now_s);
         }
-        let pulsed = self.last_pulse_s.is_some_and(|t| now_s - t < Self::PULSE_MEMORY_S);
+        let pulsed = self
+            .last_pulse_s
+            .is_some_and(|t| now_s - t < Self::PULSE_MEMORY_S);
         let rising = shooting && !self.was_shooting;
         self.was_shooting = shooting;
         let since = self.last_shot_s.map_or(f64::INFINITY, |t| now_s - t);
         let quiet = since >= Self::QUIET_S
-            && self.last_shooting_s.is_none_or(|t| now_s - t >= Self::QUIET_S);
+            && self
+                .last_shooting_s
+                .is_none_or(|t| now_s - t >= Self::QUIET_S);
         if shooting {
             self.last_shooting_s = Some(now_s);
         }

@@ -3,8 +3,8 @@
 pub mod acoustics;
 pub mod assets;
 pub mod config;
-pub mod ducking;
 pub mod dsp;
+pub mod ducking;
 pub mod feeder;
 pub mod hooks;
 pub mod natives;
@@ -83,7 +83,9 @@ impl Core {
         match &mut self.sink {
             Sink::Inline(engine) => engine.set_master(&self.config),
             Sink::Threaded(feeder) => {
-                feeder.send(AudioCmd::SetMaster { config: self.config.clone() });
+                feeder.send(AudioCmd::SetMaster {
+                    config: self.config.clone(),
+                });
             }
         }
     }
@@ -140,7 +142,9 @@ impl Core {
             return None;
         }
         let rays = adaptive_ray_count(self.config.get(Param::RaysPerShot) as u32, dist);
-        let cached = self.cache.cached(shot.shooter, listener.pos, interior_id, now_s);
+        let cached = self
+            .cache
+            .cached(shot.shooter, listener.pos, interior_id, now_s);
         let scene = cached.unwrap_or_else(|| {
             // One ray of the budget is the line of sight.
             let rays = rays.min(budget.saturating_sub(1));
@@ -148,9 +152,10 @@ impl Core {
                 return Arc::new(RayScene::open(shot.shooter));
             }
             *budget -= rays + 1;
-            self.cache.get_or_compute(shot.shooter, listener.pos, interior_id, now_s, || {
-                probe.probe(shot.shooter, listener.pos, rays)
-            })
+            self.cache
+                .get_or_compute(shot.shooter, listener.pos, interior_id, now_s, || {
+                    probe.probe(shot.shooter, listener.pos, rays)
+                })
         });
         let env = EnvironmentProfile::solve(&scene, listener.pos, interior_id);
         let indoor = env.indoor;
@@ -253,7 +258,9 @@ impl BgsMod {
         let bgs = [data.clone(), PathBuf::from(self.host.mod_dir())]
             .into_iter()
             .find_map(|dir| fs::read_to_string(dir.join("bgs.ini")).ok());
-        bgs.into_iter().chain(fs::read_to_string(data.join("overrides.ini")).ok()).collect()
+        bgs.into_iter()
+            .chain(fs::read_to_string(data.join("overrides.ini")).ok())
+            .collect()
     }
 
     /// Applies the menu to the core when it changed, or when `force` asks for a re-read.
@@ -265,19 +272,23 @@ impl BgsMod {
         }
         let (config, rejected) = settings::build_config(&values, &self.ini_texts());
         for line in rejected {
-            self.host.log(LogLevel::Warn, &format!("ini: ignored '{line}'"));
+            self.host
+                .log(LogLevel::Warn, &format!("ini: ignored '{line}'"));
         }
         state.core.config = config;
         state.core.set_master();
         if state.pack != values.pack {
-            let root = PathBuf::from(self.host.mod_dir()).join("sounds");
-            match state.core.load_pack(&root, &values.pack) {
+            let roots = assets::sound_roots(self.host.data_dir(), self.host.mod_dir());
+            let root = assets::pack_root(&roots, &values.pack).unwrap_or(Path::new("sounds"));
+            match state.core.load_pack(root, &values.pack) {
                 Ok(()) => state.pack.clone_from(&values.pack),
                 Err(error) => {
                     let line = format!("sound pack '{}': {error}", values.pack);
                     self.host.log(LogLevel::Error, &line);
                     if state.core.assets.is_none() {
-                        match state.core.load_pack(&root, "default") {
+                        // The shipped pack, in case the user's `default` is what failed.
+                        let shipped = PathBuf::from(self.host.mod_dir()).join("sounds");
+                        match state.core.load_pack(&shipped, "default") {
                             Ok(()) => state.pack = "default".into(),
                             Err(error) => self
                                 .host
@@ -298,7 +309,11 @@ impl BgsMod {
         if self.requests.toggles.swap(0, Ordering::Relaxed) % 2 == 1
             && let Some(on) = ids.toggle_enabled(self.host)
         {
-            let text = if on { "BGS gun audio: ON" } else { "BGS gun audio: OFF (base game)" };
+            let text = if on {
+                "BGS gun audio: ON"
+            } else {
+                "BGS gun audio: OFF (base game)"
+            };
             self.host.toast(text, 1_500);
             let line = format!("TOGGLE enabled={on} (total_muted={})", hooks::total_muted());
             self.host.log(LogLevel::Info, &line);
@@ -316,8 +331,12 @@ impl BgsMod {
             return;
         }
         let audio = self.host.audio();
-        let Some(stream) = audio.stream_open(48_000, 2, 1.0) else { return };
-        let Sink::Inline(engine) = std::mem::take(&mut state.core.sink) else { return };
+        let Some(stream) = audio.stream_open(48_000, 2, 1.0) else {
+            return;
+        };
+        let Sink::Inline(engine) = std::mem::take(&mut state.core.sink) else {
+            return;
+        };
         match Feeder::spawn(audio, stream, engine) {
             Ok(feeder) => {
                 state.core.sink = Sink::Threaded(feeder);
@@ -325,7 +344,8 @@ impl BgsMod {
                     let user = std::ptr::from_ref(&ducking::DUCK_GAIN_BITS) as usize;
                     state.apu_tap = audio.register_apu_tap(ducking::apu_tap, user);
                     if state.apu_tap.is_none() {
-                        self.host.log(LogLevel::Warn, "APU tap unavailable: no mix ducking");
+                        self.host
+                            .log(LogLevel::Warn, "APU tap unavailable: no mix ducking");
                     }
                 }
             }
@@ -333,7 +353,8 @@ impl BgsMod {
                 audio.stream_close(stream);
                 // The mixer went with the failed spawn; restore the settings on its replacement.
                 state.core.set_master();
-                self.host.log(LogLevel::Error, &format!("audio thread: {error}"));
+                self.host
+                    .log(LogLevel::Error, &format!("audio thread: {error}"));
             }
         }
     }
@@ -382,7 +403,9 @@ impl BgsMod {
             if !state.world.npc.update(ped, seen.ped, shooting, now) {
                 continue;
             }
-            let Some(position) = natives::position(natives, ped) else { continue };
+            let Some(position) = natives::position(natives, ped) else {
+                continue;
+            };
             let muzzle = muzzle_of(position);
             let dist = muzzle.distance(listener.pos);
             if dist > state.core.config.get(Param::MaxDistance) {
@@ -407,16 +430,14 @@ impl BgsMod {
                 cabin_seal: state.cabin.seal(),
             };
             let interior = natives::interior(natives, ped);
-            let mut probe = natives::NativeProbe { natives, ignore: seen.ped };
+            let mut probe = natives::NativeProbe {
+                natives,
+                ignore: seen.ped,
+            };
             // Mute only what is actually replaced.
-            let played = state.core.on_shot_budgeted(
-                &shot,
-                listener,
-                interior,
-                now,
-                &mut probe,
-                budget,
-            );
+            let played = state
+                .core
+                .on_shot_budgeted(&shot, listener, interior, now, &mut probe, budget);
             if played.is_none() {
                 continue;
             }
@@ -445,9 +466,17 @@ impl BgsMod {
         now: f64,
         dt: f64,
     ) {
-        let ear = Ear { listener: listener.pos, player: seen.position, player_shooting: seen.shooting };
+        let ear = Ear {
+            listener: listener.pos,
+            player: seen.position,
+            player_shooting: seen.shooting,
+        };
         let speed_of_sound = state.core.config.get(Param::SpeedOfSound);
-        for flyby in state.world.flybys.update(bullets, &ear, dt, now, speed_of_sound) {
+        for flyby in state
+            .world
+            .flybys
+            .update(bullets, &ear, dt, now, speed_of_sound)
+        {
             state.core.on_bullet(&flyby.event, listener);
             if state.world.logged_bullets < 15 {
                 state.world.logged_bullets += 1;
@@ -478,7 +507,10 @@ impl BgsMod {
             return;
         }
         let natives = self.host.natives();
-        let probe = natives::NativeProbe { natives, ignore: seen.ped };
+        let probe = natives::NativeProbe {
+            natives,
+            ignore: seen.ped,
+        };
         let event = ImpactEvent {
             pos: listener.pos,
             material: 0,
@@ -487,12 +519,20 @@ impl BgsMod {
             time_scale: self.time_scale(state, seen),
         };
         for candidate in &candidates {
-            let hit = candidate.ray().filter(|_| *budget > 0).and_then(|(from, to)| {
-                *budget -= 1;
-                probe.impact(from, to)
-            });
+            let hit = candidate
+                .ray()
+                .filter(|_| *budget > 0)
+                .and_then(|(from, to)| {
+                    *budget -= 1;
+                    probe.impact(from, to)
+                });
             let (pos, material) = hit.map_or((candidate.cur, 0), |h| (h.point, h.material));
-            let impact = ImpactEvent { pos, material, speed_mps: candidate.speed_mps, ..event };
+            let impact = ImpactEvent {
+                pos,
+                material,
+                speed_mps: candidate.speed_mps,
+                ..event
+            };
             state.core.on_impact(&impact, listener);
         }
         if !candidates.is_empty() {
@@ -508,7 +548,9 @@ impl BgsMod {
                 listener.pos.y + 6.0 * cos,
                 seen.position.z - 0.5,
             );
-            state.core.on_impact(&ImpactEvent { pos, ..event }, listener);
+            state
+                .core
+                .on_impact(&ImpactEvent { pos, ..event }, listener);
         }
     }
 
@@ -526,7 +568,10 @@ impl BgsMod {
             );
             self.host.log(LogLevel::Info, &line);
         }
-        let listener = Listener { pos: seen.listener, yaw_rad: seen.yaw_rad };
+        let listener = Listener {
+            pos: seen.listener,
+            yaw_rad: seen.yaw_rad,
+        };
         let cabin_on = state.core.config.flag(Param::VehicleAcoustics);
         state.cabin.update(natives, seen.ped, cabin_on, now, dt);
         // Synchronous ray probes stall the script thread, so the whole tick shares one budget.
@@ -567,15 +612,14 @@ impl BgsMod {
             time_scale: self.time_scale(state, seen),
             cabin_seal: state.cabin.seal(),
         };
-        let mut probe = natives::NativeProbe { natives, ignore: seen.ped };
-        let played = state.core.on_shot_budgeted(
-            &shot,
-            listener,
-            seen.interior,
-            now,
-            &mut probe,
-            budget,
-        );
+        let mut probe = natives::NativeProbe {
+            natives,
+            ignore: seen.ped,
+        };
+        let played =
+            state
+                .core
+                .on_shot_budgeted(&shot, listener, seen.interior, now, &mut probe, budget);
         if let Some(indoor) = played
             && state.weapon_shots_logged < 5
             && state.logged_shots < 60
@@ -612,15 +656,23 @@ impl NativeMod for BgsMod {
     }
 
     fn register(&self, host: Host) -> Result<(), String> {
-        let packs = assets::list_packs(&PathBuf::from(host.mod_dir()).join("sounds"));
+        let packs = assets::list_packs(&assets::sound_roots(host.data_dir(), host.mod_dir()));
         let ids = settings::register(host, &self.requests, packs)?;
-        self.ids.set(ids).map_err(|_| "settings registered twice".to_owned())?;
+        self.ids
+            .set(ids)
+            .map_err(|_| "settings registered twice".to_owned())?;
         if let Err(error) = settings::ensure_overrides(Path::new(host.data_dir())) {
             host.log(LogLevel::Warn, &format!("overrides.ini: {error}"));
         }
         let mut state = self.lock();
         self.apply_settings(&mut state, true);
         state.hooked = hooks::install(host);
+        if !state.hooked {
+            host.log(
+                LogLevel::Warn,
+                "hooks inactive: no replacement audio, the title's gunfire plays",
+            );
+        }
         state.world.verify(host);
         Ok(())
     }
@@ -629,7 +681,9 @@ impl NativeMod for BgsMod {
         let state = &mut *self.lock();
         self.handle_requests(state);
         let enabled = state.core.config.flag(Param::Enabled);
-        if player_ready && enabled {
+        // Without the hooks the title's gunfire is not muted, so never play over it. No stream
+        // means no snapshot below, hence no replacement audio at all.
+        if player_ready && enabled && state.hooked {
             self.start_audio(state);
         }
         let seen = (player_ready
@@ -642,7 +696,11 @@ impl NativeMod for BgsMod {
         let player_gun = seen
             .as_ref()
             .is_some_and(|s| state.core.is_firearm(s.weapon_hash, s.armed_with_gun));
-        hooks::set_gates(seen.is_some(), player_gun, state.core.config.flag(Param::NpcShots));
+        hooks::set_gates(
+            seen.is_some(),
+            player_gun,
+            state.core.config.flag(Param::NpcShots),
+        );
         if let Some(seen) = seen {
             self.play(state, seen, dt);
         } else if !player_ready || !enabled {

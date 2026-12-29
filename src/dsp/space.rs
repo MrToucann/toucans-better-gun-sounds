@@ -18,7 +18,11 @@ pub(crate) struct Hrtf {
 impl Hrtf {
     /// `lat` is -1 (left) to 1 (right), `behind` 0..1.
     pub(crate) fn new(lat: f32, behind: f32, eff: f32) -> Self {
-        let lat = if lat.is_finite() { lat.clamp(-1.0, 1.0) } else { 0.0 };
+        let lat = if lat.is_finite() {
+            lat.clamp(-1.0, 1.0)
+        } else {
+            0.0
+        };
         let a = lat.abs();
         let itd_s = (a.sin() + a) * 0.000_255 * eff.min(1.2);
         let itd = ((itd_s * FS).round() as usize).min(MAX_ITD);
@@ -26,10 +30,16 @@ impl Hrtf {
         let back = behind.max(0.0) * eff.min(1.0);
         let band = |mult: f32, back_db: f32| {
             let shadow = 10.0_f32.powf(-(scale * mult).min(32.0) / 20.0);
-            let near = (2.0 / (shadow * shadow + 1.0)).sqrt() * 10.0_f32.powf(back * back_db / 20.0);
+            let near =
+                (2.0 / (shadow * shadow + 1.0)).sqrt() * 10.0_f32.powf(back * back_db / 20.0);
             [near, near * shadow]
         };
-        let (lo0, lo1, mid, hi) = (band(5.0, 0.0), band(8.0, -0.5), band(14.0, -2.0), band(20.0, -5.0));
+        let (lo0, lo1, mid, hi) = (
+            band(5.0, 0.0),
+            band(8.0, -0.5),
+            band(14.0, -2.0),
+            band(20.0, -5.0),
+        );
         let far = usize::from(lat < 0.0);
         let mut gains = [[0.0; 3]; 2];
         for (ear, g) in gains.iter_mut().enumerate() {
@@ -40,7 +50,12 @@ impl Hrtf {
     }
 
     /// Adds `mono` into `out` from frame `at`, growing it as needed.
-    pub(crate) fn mix(&self, mono: impl ExactSizeIterator<Item = f32>, out: &mut Vec<[f32; 2]>, at: usize) {
+    pub(crate) fn mix(
+        &self,
+        mono: impl ExactSizeIterator<Item = f32>,
+        out: &mut Vec<[f32; 2]>,
+        at: usize,
+    ) {
         let end = at + mono.len() + self.itd;
         if out.len() < end {
             out.resize(end, [0.0; 2]);
@@ -153,7 +168,9 @@ impl IrKey {
         Some(Self {
             rate: (rt * 20.0).round() as u32,
             centre: std::array::from_fn(|b| (moment[b] / sum[b].max(1e-12)).round() as u32),
-            level: std::array::from_fn(|b| (10.0 * (sum[b] / top).max(1e-6).log10() / 3.0).round() as i32),
+            level: std::array::from_fn(|b| {
+                (10.0 * (sum[b] / top).max(1e-6).log10() / 3.0).round() as i32
+            }),
             onset: onset.unwrap_or(0),
             dist: (dist_m / 10.0).round() as u32,
             cutoff: (cutoff_hz.clamp(250.0, 20_000.0).log2() * 3.0).round() as u32,
@@ -189,7 +206,8 @@ impl IrKey {
             Hrtf::new(az.sin(), (-az.cos()).max(0.0), 1.0)
         });
         // `[band][ear]` pulse trains.
-        let mut bands: [[Vec<f32>; 2]; 4] = std::array::from_fn(|_| std::array::from_fn(|_| vec![0.0; len]));
+        let mut bands: [[Vec<f32>; 2]; 4] =
+            std::array::from_fn(|_| std::array::from_fn(|_| vec![0.0; len]));
         for start in (pre..len).step_by(PULSE_EVERY) {
             let at = start + (rng.next() as usize % PULSE_EVERY);
             let head = heads[rng.next() as usize % AZIMUTHS];

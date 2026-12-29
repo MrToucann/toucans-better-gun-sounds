@@ -12,8 +12,8 @@ use std::f32::consts::TAU;
 use crate::acoustics::{self, EnvironmentProfile, Vec3};
 use crate::assets::Pack;
 use crate::config::{BgsConfig, Param};
-use crate::weapons::{self, WeaponClass};
 use crate::ducking::DuckEnvelope;
+use crate::weapons::{self, WeaponClass};
 use filters::{FS, Rng, db, high_shelf, lowpass, lowpass_many, peaking, smoothstep};
 use space::{Hrtf, IrKey};
 use stream::{Rumble, Source, Tail};
@@ -92,7 +92,11 @@ impl Default for ShotEvent {
 }
 
 pub fn sanitize_time_scale(x: f32) -> f32 {
-    if x.is_finite() && x > 0.0 { x.clamp(0.25, 1.0) } else { 1.0 }
+    if x.is_finite() && x > 0.0 {
+        x.clamp(0.25, 1.0)
+    } else {
+        1.0
+    }
 }
 
 /// Exterior shots heard through a fully sealed cabin.
@@ -237,7 +241,9 @@ impl DspEngine {
         if !self.sounding {
             self.volume_now = self.volume;
         }
-        self.bass.iter_mut().for_each(|b| b.set_gain(cfg.get(Param::BassDb)));
+        self.bass
+            .iter_mut()
+            .for_each(|b| b.set_gain(cfg.get(Param::BassDb)));
         self.width = cfg.get(Param::StereoWidth);
         self.enhanced = cfg.flag(Param::AcousticProfile);
         if cfg.get(Param::MixDucking) <= 0.0 {
@@ -268,7 +274,12 @@ impl DspEngine {
             }
         }
         let start = self.clock.saturating_add(delay as u64);
-        self.voices.push(Voice { start, source, priority, ringing: false });
+        self.voices.push(Voice {
+            start,
+            source,
+            priority,
+            ringing: false,
+        });
         true
     }
 
@@ -287,10 +298,18 @@ impl DspEngine {
             // `shot` drives the punch stage and gas layer either way; `suppressed_volume`
             // scales the finished voice (`0x180052ce0`).
             dry_gain: p(Param::Shot),
-            thump: p(if sup { Param::SuppressedThump } else { Param::Thump }),
+            thump: p(if sup {
+                Param::SuppressedThump
+            } else {
+                Param::Thump
+            }),
             punch: p(Param::Punch),
             snap: p(Param::Snap),
-            treble_db: p(if sup { Param::SuppressedTreble } else { Param::Treble }),
+            treble_db: p(if sup {
+                Param::SuppressedTreble
+            } else {
+                Param::Treble
+            }),
             gas: p(Param::SuppressedGas),
             body: p(Param::SuppressedBody),
             warmth: p(Param::Warmth),
@@ -366,13 +385,24 @@ impl DspEngine {
         let action = p(Param::MechanicalAction) * (p(Param::Shot) / 2.0).min(1.5);
         if action > 0.0 {
             let recorded = pack.mech.as_deref();
-            shape::add_action(&mut direct, recorded, class, shot.suppressed, action, time_scale);
+            shape::add_action(
+                &mut direct,
+                recorded,
+                class,
+                shot.suppressed,
+                action,
+                time_scale,
+            );
         }
         // Room for the filters to ring out.
         direct.resize(direct.len() + 960, 0.0);
         lowpass(&mut direct, cutoff);
         // Reflections and reverb are fed from `direct`, so they inherit this.
-        let voice_scale = if shot.suppressed { p(Param::SuppressedVolume) } else { 1.0 };
+        let voice_scale = if shot.suppressed {
+            p(Param::SuppressedVolume)
+        } else {
+            1.0
+        };
         let level = gain * wall_gain * voice_scale * cabin_gain;
         direct.iter_mut().for_each(|x| *x *= level);
         // What leaks out to walls and reverb: the shot before the cabin colors it.
@@ -383,13 +413,16 @@ impl DspEngine {
             outside
         });
         // Loud and close: full within 4 m, gone by 30 m.
-        let proximity = if shot.mine { 1.0 } else { (1.0 - (dist - 4.0) / 26.0).clamp(0.0, 1.0) };
-        let loudness = proximity
-            * wall_gain.min(1.0)
-            * cabin_gain
-            * if shot.suppressed { 0.35 } else { 1.0 };
+        let proximity = if shot.mine {
+            1.0
+        } else {
+            (1.0 - (dist - 4.0) / 26.0).clamp(0.0, 1.0)
+        };
+        let loudness =
+            proximity * wall_gain.min(1.0) * cabin_gain * if shot.suppressed { 0.35 } else { 1.0 };
         let at = self.clock.saturating_add(delay as u64);
-        self.duck.hit(at, loudness, env.indoor, cfg.get(Param::MixDucking));
+        self.duck
+            .hit(at, loudness, env.indoor, cfg.get(Param::MixDucking));
         self.push(delay, head.render(&direct), BLAST);
         let exterior = exterior.unwrap_or(direct);
 
@@ -409,16 +442,22 @@ impl DspEngine {
 
         // The tail falls off more slowly than the blast, so it dominates at range.
         // Without `Param::Tail`, which mutes the direct tail but not the distant rumble.
-        let base_tail_gain = 5.0
-            * gain.powf(0.65)
-            * wall_gain
-            * (0.45 + 0.55 * sky)
-            * voice_scale
-            * cabin_gain;
+        let base_tail_gain =
+            5.0 * gain.powf(0.65) * wall_gain * (0.45 + 0.55 * sky) * voice_scale * cabin_gain;
         if base_tail_gain > 1e-5 {
             // Echoes travel further than the direct sound, so they are muffled more.
             let far_cutoff = (cutoff / (1.0 + 0.3 * p(Param::MuffleEchoes))).max(120.0);
-            self.push_tail(pack, cfg, shot, env, base_tail_gain, far_cutoff, lateral, dist, delay);
+            self.push_tail(
+                pack,
+                cfg,
+                shot,
+                env,
+                base_tail_gain,
+                far_cutoff,
+                lateral,
+                dist,
+                delay,
+            );
         }
 
         if cfg.flag(Param::EarRinging) && env.indoor && dist < 6.0 && !shot.suppressed {
@@ -460,10 +499,14 @@ impl DspEngine {
         };
 
         let echo = p(Param::Echo);
-        let audible = env.mirrors.iter().enumerate().filter_map(|(index, mirror)| {
-            let gain = 0.2 * mirror.gain * echo * space::close_wall_damping(mirror.dist_m);
-            (!gain.is_nan() && gain > 1e-3).then_some((index, mirror, gain))
-        });
+        let audible = env
+            .mirrors
+            .iter()
+            .enumerate()
+            .filter_map(|(index, mirror)| {
+                let gain = 0.2 * mirror.gain * echo * space::close_wall_damping(mirror.dist_m);
+                (!gain.is_nan() && gain > 1e-3).then_some((index, mirror, gain))
+            });
         let mut filtered: Vec<(Vec<f32>, f32)> = audible
             .clone()
             .map(|(_, mirror, gain)| bounced(gain, mirror.dist_m, mirror.bounce))
@@ -475,7 +518,9 @@ impl DspEngine {
             let wet = scatter(x, mirror.bounce, mirror.material, index as u32);
             let at = acoustics::delay_samples_at(mirror.dist_m - dist, speed, 48_000);
             let wall = listener.pos + mirror.dir.scale(mirror.dist_m.max(1.0));
-            listener.head(wall).mix(wet.into_iter(), &mut bus, at.min(5 * 48_000));
+            listener
+                .head(wall)
+                .mix(wet.into_iter(), &mut bus, at.min(5 * 48_000));
         }
         self.push(delay, bus, ECHO);
 
@@ -570,7 +615,9 @@ impl DspEngine {
     fn ring(&mut self) {
         // Fade the old tone from where it is playing; cutting it would click.
         for voice in self.voices.iter_mut().filter(|v| v.ringing) {
-            let Source::Buffer(frames) = &mut voice.source else { continue };
+            let Source::Buffer(frames) = &mut voice.source else {
+                continue;
+            };
             let from = (self.clock.saturating_sub(voice.start) as usize).min(frames.len());
             let keep = (frames.len() - from).min(RING_FADE);
             frames.truncate(from + keep);
@@ -602,7 +649,11 @@ impl DspEngine {
         self.set_master(cfg);
         let miss = bullet.closest_point.distance(listener.pos);
         let speed = cfg.get(Param::SpeedOfSound);
-        if !miss.is_finite() || !bullet.travel_m.is_finite() || !bullet.speed_mps.is_finite() || miss > 40.0 {
+        if !miss.is_finite()
+            || !bullet.travel_m.is_finite()
+            || !bullet.speed_mps.is_finite()
+            || miss > 40.0
+        {
             return;
         }
         let flight = bullet.travel_m.max(0.0) / bullet.speed_mps.max(50.0);
@@ -616,7 +667,11 @@ impl DspEngine {
             let mut lp = OnePole::new(3_500.0);
             let mut buf: Vec<f32> = (0..wave + 1_440)
                 .map(|i| {
-                    let n = if i < wave { 1.0 - 2.0 * i as f32 / wave as f32 } else { 0.0 };
+                    let n = if i < wave {
+                        1.0 - 2.0 * i as f32 / wave as f32
+                    } else {
+                        0.0
+                    };
                     let t = i as f32 / FS;
                     n + 0.35 * body * lp.low(self.rng.noise()) * (-t / 0.006).exp()
                 })
@@ -658,7 +713,11 @@ impl DspEngine {
         }
         self.set_master(cfg);
         // Faster rounds hit harder; an unknown speed counts as a typical one.
-        let speed = if impact.speed_mps.is_finite() { impact.speed_mps } else { 400.0 };
+        let speed = if impact.speed_mps.is_finite() {
+            impact.speed_mps
+        } else {
+            400.0
+        };
         let force = (speed / 400.0).clamp(0.6, 1.0);
         let mut level = amount * force * acoustics::distance_gain(dist, IMPACT_MAX_M);
         let mut cutoff = acoustics::air_absorption_cutoff_hz(dist, cfg.get(Param::MuffleDistance));
@@ -715,7 +774,9 @@ impl DspEngine {
     fn master_enhanced(&mut self, frame: [f32; 2]) -> [f32; 2] {
         let shelved = self.shelve(frame);
         let volume = self.volume_now;
-        let scaled = self.widen(shelved).map(|x| x * volume * ENHANCED_VOICE_GAIN);
+        let scaled = self
+            .widen(shelved)
+            .map(|x| x * volume * ENHANCED_VOICE_GAIN);
         self.limit_and_clip(scaled)
     }
 
@@ -735,7 +796,9 @@ impl DspEngine {
                 continue;
             }
             let dst = &mut out[2 * (from - start) as usize..2 * (to - start) as usize];
-            voice.source.mix((from - voice.start) as usize, dst.as_chunks_mut::<2>().0);
+            voice
+                .source
+                .mix((from - voice.start) as usize, dst.as_chunks_mut::<2>().0);
         }
         self.voices.retain(|v| v.end() > end);
 
@@ -745,7 +808,11 @@ impl DspEngine {
                 frame[1] += wet[1];
             }
             self.volume_now += (self.volume - self.volume_now) * 0.002;
-            *frame = if self.enhanced { self.master_enhanced(*frame) } else { self.master_og(*frame) };
+            *frame = if self.enhanced {
+                self.master_enhanced(*frame)
+            } else {
+                self.master_og(*frame)
+            };
         }
         self.clock = end;
         self.duck_gain = self.duck.gain_at(end);
@@ -770,7 +837,13 @@ pub(crate) fn limit(gain: &mut f32, peak: f32) -> f32 {
 /// Stereo-linked, exact below 0.7 with a tanh knee up to 1.0; non-finite and denormal values
 /// become silence.
 pub(crate) fn soft_clip(frame: [f32; 2]) -> [f32; 2] {
-    let [l, r] = frame.map(|x| if x.is_finite() && x.abs() >= 1e-20 { x } else { 0.0 });
+    let [l, r] = frame.map(|x| {
+        if x.is_finite() && x.abs() >= 1e-20 {
+            x
+        } else {
+            0.0
+        }
+    });
     let peak = l.abs().max(r.abs());
     if peak <= 0.7 {
         return [l, r];

@@ -28,9 +28,19 @@ pub enum AudioCmd {
         listener: Listener,
         env: EnvironmentProfile,
     },
-    Bullet { config: BgsConfig, bullet: BulletEvent, listener: Listener },
-    Impact { config: BgsConfig, impact: ImpactEvent, listener: Listener },
-    SetMaster { config: BgsConfig },
+    Bullet {
+        config: BgsConfig,
+        bullet: BulletEvent,
+        listener: Listener,
+    },
+    Impact {
+        config: BgsConfig,
+        impact: ImpactEvent,
+        listener: Listener,
+    },
+    SetMaster {
+        config: BgsConfig,
+    },
     /// Drops pending audio, including what the stream already queued.
     Reset,
 }
@@ -43,7 +53,10 @@ pub struct Residual {
 
 impl Default for Residual {
     fn default() -> Self {
-        Self { block: [0.0; CHUNK_FRAMES * 2], at: CHUNK_FRAMES * 2 }
+        Self {
+            block: [0.0; CHUNK_FRAMES * 2],
+            at: CHUNK_FRAMES * 2,
+        }
     }
 }
 
@@ -97,13 +110,27 @@ fn step(
     // Bounded, so a busy sender cannot starve the stream.
     for command in commands.try_iter().take(QUEUE_DEPTH) {
         match command {
-            AudioCmd::Shot { pack, config, shot, listener, env } => {
+            AudioCmd::Shot {
+                pack,
+                config,
+                shot,
+                listener,
+                env,
+            } => {
                 engine.trigger_shot(&pack, &config, &shot, &listener, &env);
             }
-            AudioCmd::Bullet { config, bullet, listener } => {
+            AudioCmd::Bullet {
+                config,
+                bullet,
+                listener,
+            } => {
                 engine.trigger_bullet(&config, &bullet, &listener);
             }
-            AudioCmd::Impact { config, impact, listener } => {
+            AudioCmd::Impact {
+                config,
+                impact,
+                listener,
+            } => {
                 engine.trigger_impact(&config, &impact, &listener);
             }
             AudioCmd::SetMaster { config } => engine.set_master(&config),
@@ -183,16 +210,36 @@ impl Feeder {
         let voices = Arc::new(AtomicUsize::new(engine.voice_count()));
         let (commands, inbox) = sync_channel(QUEUE_DEPTH);
         let (flag, count) = (Arc::clone(&stop), Arc::clone(&voices));
-        let thread = thread::Builder::new().name("bgs-audio".into()).spawn(move || {
-            let mut residual = Residual::default();
-            let duck = Unduck(duck);
-            while !flag.load(Ordering::Acquire) {
-                step(&mut engine, &inbox, &count, &mut residual, &queued, &mut write, &mut flush);
-                duck.publish(if engine.is_active() { engine.duck_gain() } else { 1.0 });
-                thread::sleep(Duration::from_millis(3));
-            }
-        })?;
-        Ok(Self { stop, voices, commands, thread: Some(thread), stream })
+        let thread = thread::Builder::new()
+            .name("bgs-audio".into())
+            .spawn(move || {
+                let mut residual = Residual::default();
+                let duck = Unduck(duck);
+                while !flag.load(Ordering::Acquire) {
+                    step(
+                        &mut engine,
+                        &inbox,
+                        &count,
+                        &mut residual,
+                        &queued,
+                        &mut write,
+                        &mut flush,
+                    );
+                    duck.publish(if engine.is_active() {
+                        engine.duck_gain()
+                    } else {
+                        1.0
+                    });
+                    thread::sleep(Duration::from_millis(3));
+                }
+            })?;
+        Ok(Self {
+            stop,
+            voices,
+            commands,
+            thread: Some(thread),
+            stream,
+        })
     }
 
     /// Never blocks; a command is dropped (false) when the queue is full.

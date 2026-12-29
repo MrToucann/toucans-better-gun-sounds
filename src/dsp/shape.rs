@@ -3,7 +3,7 @@
 use std::f64::consts::TAU;
 use std::sync::LazyLock;
 
-use super::filters::{FS, Lp2, OnePole, Rng, db, high_shelf, lp_a, peaking, smoothstep, lowpass};
+use super::filters::{FS, Lp2, OnePole, Rng, db, high_shelf, lowpass, lp_a, peaking, smoothstep};
 use crate::weapons::WeaponClass;
 
 pub(crate) struct BodyParams {
@@ -55,8 +55,7 @@ fn cubic(clip: &[f32], pos: f32) -> f32 {
     let (p0, p1, p2, p3) = (at(i.saturating_sub(1)), at(i), at(i + 1), at(i + 2));
     p1 + 0.5
         * t
-        * (p2 - p0
-            + t * (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3 + t * (3.0 * (p1 - p2) + p3 - p0)))
+        * (p2 - p0 + t * (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3 + t * (3.0 * (p1 - p2) + p3 - p0)))
 }
 
 /// Plays `buf` at `rate` (below 1 is longer and lower); untouched at 1.
@@ -64,7 +63,9 @@ pub(crate) fn stretch(buf: Vec<f32>, rate: f32) -> Vec<f32> {
     if (rate - 1.0).abs() <= 1e-3 {
         return buf;
     }
-    (0..(buf.len() as f32 / rate) as usize).map(|i| cubic(&buf, i as f32 * rate)).collect()
+    (0..(buf.len() as f32 / rate) as usize)
+        .map(|i| cubic(&buf, i as f32 * rate))
+        .collect()
 }
 
 /// `(onset s, gap to the second click s, unlock Hz, return Hz, level)`.
@@ -94,7 +95,10 @@ pub(crate) fn add_action(
     // Without a blast to mask it, the action is the more tactile. Loud automatics get half the
     // level and less ring, or it stacks into a metallic ping in small rooms.
     let loud_auto = !suppressed
-        && matches!(class, WeaponClass::Rifle | WeaponClass::Smg | WeaponClass::Lmg);
+        && matches!(
+            class,
+            WeaponClass::Rifle | WeaponClass::Smg | WeaponClass::Lmg
+        );
     let gain = amount
         * if suppressed {
             1.6
@@ -105,7 +109,10 @@ pub(crate) fn add_action(
         };
     let ring = if loud_auto { 0.6 } else { 1.0 };
     let clip = match recorded {
-        Some(clip) => stretch(clip.to_vec(), time_scale).into_iter().map(|x| x * gain).collect(),
+        Some(clip) => stretch(clip.to_vec(), time_scale)
+            .into_iter()
+            .map(|x| x * gain)
+            .collect(),
         None => stretch(click_clack(gap, unlock, ret, ring), time_scale)
             .into_iter()
             .map(|x| x * gain * level)
@@ -114,7 +121,10 @@ pub(crate) fn add_action(
     if out.len() < start + clip.len() {
         out.resize(start + clip.len(), 0.0);
     }
-    out[start..].iter_mut().zip(&clip).for_each(|(o, x)| *o += x);
+    out[start..]
+        .iter_mut()
+        .zip(&clip)
+        .for_each(|(o, x)| *o += x);
 }
 
 /// Two ringing metallic taps. Its own noise seed leaves the engine's jitter sequence alone.
@@ -184,7 +194,11 @@ static THUMP: LazyLock<Vec<[f32; 3]>> = LazyLock::new(|| {
     (0..(0.35 * FS) as usize)
         .map(|i| {
             phase += TAU * (48.0 + 70.0 * e_freq) / f64::from(FS);
-            let wave = [phase.sin() as f32, e_amp as f32, smoothstep(i as f32 / FS / 0.003)];
+            let wave = [
+                phase.sin() as f32,
+                e_amp as f32,
+                smoothstep(i as f32 / FS / 0.003),
+            ];
             (e_freq, e_amp) = (e_freq * d_freq, e_amp * d_amp);
             wave
         })
@@ -290,7 +304,8 @@ pub(crate) fn dry_shot(clip: &[f32], class: WeaponClass, s: &Shaping, rng: &mut 
     if snap > 0.0 {
         let (mut lp, a) = (Lp2::default(), lp_a(700.0));
         let (cut, trim) = (1.0 - db(-2.5 * snap), db(-3.0 * snap));
-        out.iter_mut().for_each(|x| *x = (*x - cut * lp.run(*x, a)) * trim);
+        out.iter_mut()
+            .for_each(|x| *x = (*x - cut * lp.run(*x, a)) * trim);
         snap_transient(&mut out, s.dry_gain.min(1.5) * snap, rng);
     }
     let eq = sup * s.body;
@@ -337,7 +352,11 @@ pub(crate) fn impact(material: u8, ricochet: bool, rng: &mut Rng) -> Vec<f32> {
         _ => (0.014, 3_500.0, 0.80, 0.0),  // concrete
     };
     let mut out = Vec::new();
-    let (mut high, mut low, mut body) = (OnePole::new(centre * 1.5), OnePole::new(centre * 0.5), OnePole::new(250.0));
+    let (mut high, mut low, mut body) = (
+        OnePole::new(centre * 1.5),
+        OnePole::new(centre * 0.5),
+        OnePole::new(250.0),
+    );
     for (i, x) in span(&mut out, seconds).iter_mut().enumerate() {
         let t = i as f32 / FS;
         let env = (t / 0.0004).min(1.0) * (-t / (seconds * 0.25)).exp() * (1.0 - t / seconds);
@@ -365,7 +384,11 @@ pub(crate) fn impact(material: u8, ricochet: bool, rng: &mut Rng) -> Vec<f32> {
     }
     if ricochet {
         let metal = material == 3;
-        let start = if metal { 3_600.0 + 1_900.0 * rng.unit() } else { 2_400.0 + 1_600.0 * rng.unit() };
+        let start = if metal {
+            3_600.0 + 1_900.0 * rng.unit()
+        } else {
+            2_400.0 + 1_600.0 * rng.unit()
+        };
         let end = 900.0 + 900.0 * rng.unit();
         let length = 0.12 + 0.16 * rng.unit();
         let flutter = 25.0 + 20.0 * rng.unit();
@@ -386,7 +409,11 @@ pub(crate) fn impact(material: u8, ricochet: bool, rng: &mut Rng) -> Vec<f32> {
             let env = (t / 0.003).min(1.0) * (-3.5 * u).exp() * (1.0 - u);
             // Stone and concrete roughen the tone with slow noise.
             let tone = phase.sin() * (1.0 + grit * 4.0 * rough.low(rng.noise()));
-            let shimmer = if metal { 0.3 * (2.0 * phase).sin() } else { 0.0 };
+            let shimmer = if metal {
+                0.3 * (2.0 * phase).sin()
+            } else {
+                0.0
+            };
             *x += amp * env * (tone + shimmer);
         }
     }

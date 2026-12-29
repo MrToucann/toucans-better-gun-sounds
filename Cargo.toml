@@ -1,6 +1,6 @@
 [package]
 name = "bgs_better_gun_sounds"
-version = "1.0.3"
+version = "1.0.4"
 edition = "2024"
 publish = false
 license = "MIT"

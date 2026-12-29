@@ -21,18 +21,29 @@ struct Stream {
 
 impl Stream {
     fn new(cutoff_hz: f32) -> Self {
-        Self { lp: Lp2::default(), a: lp_a(cutoff_hz) }
+        Self {
+            lp: Lp2::default(),
+            a: lp_a(cutoff_hz),
+        }
     }
 
     #[inline]
     fn run(&mut self, x: f32) -> f32 {
-        if self.a == 0.0 { x } else { self.lp.run(x, self.a) }
+        if self.a == 0.0 {
+            x
+        } else {
+            self.lp.run(x, self.a)
+        }
     }
 }
 
 #[inline]
 fn swell(x: f32, i: usize, len: usize) -> f32 {
-    if i < len { x * (i as f32 / len as f32) } else { x }
+    if i < len {
+        x * (i as f32 / len as f32)
+    } else {
+        x
+    }
 }
 
 /// The recorded tail: gain, air low-pass, swell, pan.
@@ -54,7 +65,13 @@ impl Tail {
         pan: [f32; 2],
         rate: f32,
     ) -> Self {
-        Self { samples: Arc::clone(samples), gain, pan, lp: [Stream::new(cutoff_hz); 2], rate }
+        Self {
+            samples: Arc::clone(samples),
+            gain,
+            pan,
+            lp: [Stream::new(cutoff_hz); 2],
+            rate,
+        }
     }
 
     fn len(&self) -> usize {
@@ -100,7 +117,11 @@ pub(super) struct Rumble {
 
 impl Rumble {
     pub(super) fn new(tail: Tail, gain: f32, cutoff_hz: f32) -> Self {
-        Self { tail, gain, lp: [Stream::new(cutoff_hz); 2] }
+        Self {
+            tail,
+            gain,
+            lp: [Stream::new(cutoff_hz); 2],
+        }
     }
 
     #[inline]
@@ -113,7 +134,10 @@ impl Rumble {
     fn frame(&mut self, i: usize) -> [f32; 2] {
         let len = self.tail.len();
         let left = if i < len { self.sample(1, i) } else { 0.0 };
-        let right = i.checked_sub(SKEW).filter(|&j| j < len).map_or(0.0, |j| self.sample(0, j));
+        let right = i
+            .checked_sub(SKEW)
+            .filter(|&j| j < len)
+            .map_or(0.0, |j| self.sample(0, j));
         [left, right]
     }
 }
@@ -143,7 +167,9 @@ impl Source {
         };
         match self {
             Self::Buffer(frames) => {
-                out.iter_mut().zip(&frames[from..]).for_each(|(o, f)| add(o, *f));
+                out.iter_mut()
+                    .zip(&frames[from..])
+                    .for_each(|(o, f)| add(o, *f));
             }
             Self::Tail(tail, level) => {
                 for (i, o) in (from..).zip(out) {
