@@ -90,13 +90,14 @@ impl Core {
         }
     }
 
-    /// Drops all pending audio.
-    pub fn reset(&mut self) {
+    /// Drops all pending audio; false if the audio thread could not be told.
+    pub fn reset(&mut self) -> bool {
         match &mut self.sink {
-            Sink::Inline(engine) => engine.reset(),
-            Sink::Threaded(feeder) => {
-                feeder.send(AudioCmd::Reset);
+            Sink::Inline(engine) => {
+                engine.reset();
+                true
             }
+            Sink::Threaded(feeder) => feeder.send(AudioCmd::Reset),
         }
     }
 
@@ -135,9 +136,13 @@ impl Core {
         let bank = self.assets.as_ref()?;
         let pack = bank.pack(key).or_else(|| bank.pack(weapon.pack_key))?;
         let dist = shot.shooter.distance(listener.pos);
+        let max_dist = self
+            .config
+            .value_for(Param::MaxDistance, weapon.class, shot.weapon_hash);
         if !self.config.flag(Param::Enabled)
             || (!shot.mine && !self.config.flag(Param::NpcShots))
-            || dist > self.config.get(Param::MaxDistance)
+            || !dist.is_finite()
+            || dist > max_dist
         {
             return None;
         }
@@ -263,6 +268,8 @@ struct State {
     world: World,
     apu_tap: Option<u64>,
     cabin: natives::CabinPoll,
+    /// Pending audio has been dropped since audio last played.
+    silenced: bool,
 }
 
 pub struct BgsMod {
@@ -380,9 +387,12 @@ impl BgsMod {
         }
     }
 
-    /// Drops queued and pending audio.
+    /// Drops queued and pending audio, once until audio plays again.
     fn silence(&self, state: &mut State) {
-        state.core.reset();
+        if !state.silenced {
+            // A full command queue leaves the flag clear, so the next tick retries.
+            state.silenced = state.core.reset();
+        }
     }
 
     /// What the mod sees this tick; None means it cannot replace shots, so nothing may be muted.
@@ -429,10 +439,15 @@ impl BgsMod {
             };
             let muzzle = muzzle_of(position);
             let dist = muzzle.distance(listener.pos);
-            if dist > state.core.config.get(Param::MaxDistance) {
+            let weapon_hash = natives::weapon_hash(natives, ped);
+            let max_dist = state.core.config.value_for(
+                Param::MaxDistance,
+                weapons::resolve(weapon_hash).class,
+                weapon_hash,
+            );
+            if !dist.is_finite() || dist > max_dist {
                 continue;
             }
-            let weapon_hash = natives::weapon_hash(natives, ped);
             // Only unlisted weapons cost the extra native call.
             let armed = weapons::lookup(weapon_hash)
                 .is_none()
@@ -723,6 +738,7 @@ impl NativeMod for BgsMod {
             state.core.config.flag(Param::NpcShots),
         );
         if let Some(seen) = seen {
+            state.silenced = false;
             self.play(state, seen, dt);
         } else if !player_ready || !enabled {
             // A tick without a snapshot in game keeps the queued audio and history.

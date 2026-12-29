@@ -21,7 +21,7 @@ Native Linux (`.so`, PengVIn ABI v1.2+ — works on Stable & Nightly) native por
 - **Mechanical Action:** bolt/slide click-clack behind each blast (`mechanical_action`). A pack can replace it with a 48 kHz mono 16-bit `<pack>_mech.wav` or `mech_<class>.wav`.
 
 ## Installation
-1. Download `toucans-better-gun-sounds-v1.0.5-linux.zip` (all-in-one: includes the compiled `.so`, `mod.toml`, and the CC0 `sounds/default/` pack) and extract `toucans-better-gun-sounds/` into `~/.local/share/PengVIn/mods/`.
+1. Download `toucans-better-gun-sounds-v1.0.6-linux.zip` (all-in-one: includes the compiled `.so`, `mod.toml`, and the CC0 `sounds/default/` pack) and extract `toucans-better-gun-sounds/` into `~/.local/share/PengVIn/mods/`.
 2. Enable **Toucan's Better Gun Sounds** in PengVIn and launch Story Mode.
    - Press **`End`** in-game to A/B toggle between BGS and base-game audio.
    - Adjust sliders or switch sound packs under **Pause → Settings → PengVIn → Mods**.

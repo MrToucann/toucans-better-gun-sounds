@@ -9,7 +9,7 @@ use crate::dsp::filters::{FS, db, smoothstep};
 const UNITY_BITS: u32 = 0x3F80_0000; // 1.0_f32
 /// Longest gain ramp at the head of a packet.
 const RAMP_FRAMES: usize = 64;
-/// Streams whose last gain is remembered, by stream id modulo this.
+/// Streams whose last gain is remembered, by a hash of the stream id; 256 for the 8 hash bits.
 const STREAM_SLOTS: usize = 256;
 
 /// What the mixer publishes and where the tap left each stream. Lock-free.
@@ -32,7 +32,9 @@ impl DuckGain {
     fn step(&self, stream_id: u32) -> (f32, f32) {
         let target = sanitize(f32::from_bits(self.target.load(Ordering::Relaxed)));
         let id = u64::from(stream_id) << 32;
-        let slot = &self.last[stream_id as usize % STREAM_SLOTS];
+        // Multiplicative hash: aligned ids would all share a slot under a plain modulo.
+        let hash = stream_id.wrapping_mul(0x9E37_79B1) >> 24;
+        let slot = &self.last[hash as usize & (STREAM_SLOTS - 1)];
         let last = slot.swap(id | u64::from(target.to_bits()), Ordering::Relaxed);
         let previous = if last != 0 && last >> 32 == u64::from(stream_id) {
             f32::from_bits(last as u32)

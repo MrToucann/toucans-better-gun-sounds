@@ -2566,9 +2566,9 @@ fn impact_metal_rings_and_dirt_thuds() {
         bright(&metal),
         bright(&dirt)
     );
-    assert!(metal.len() >= 5_760 && dirt.len() <= 1_200);
-    // The whine is still sounding long after the snap.
-    assert!(power(&metal[2_400..]) > 0.05);
+    assert!(metal.len() >= 4_500 && dirt.len() <= 1_200);
+    // The ricochet is still sounding after the snap and clank.
+    assert!(power(&metal[2_400..]) > 5e-3);
     for material in 0..=255 {
         let x = impact(material, true, &mut Rng(u32::from(material) + 1));
         assert!(
@@ -2626,6 +2626,78 @@ fn impact_setting_seal_slow_motion_and_hostile_input() {
         ..impact_at(200)
     };
     assert!(render_impact(&cfg, odd).iter().all(|x| x.is_finite()));
+}
+
+#[test]
+fn slow_motion_impact_keeps_its_cutoff() {
+    let cfg = BgsConfig::default();
+    // How much the cabin low-pass leaves of an impact's brightness.
+    let retained = |time_scale: f32| {
+        let bright = |cabin_seal: f32| {
+            let out = render_impact(
+                &cfg,
+                ImpactEvent {
+                    cabin_seal,
+                    time_scale,
+                    ..impact_at(6)
+                },
+            );
+            let left: Vec<f32> = out.iter().step_by(2).copied().collect();
+            let diff: Vec<f32> = left.windows(2).map(|w| w[1] - w[0]).collect();
+            power(&diff) / power(&left)
+        };
+        bright(1.0) / bright(0.0)
+    };
+    // Stretched content sits lower, so a fixed cutoff takes less of it. Filtering before the
+    // stretch would leave both ratios equal.
+    let (normal, slow) = (retained(1.0), retained(0.25));
+    assert!(slow > 1.3 * normal, "{slow} {normal}");
+}
+
+#[test]
+fn aligned_stream_ids_keep_their_own_duck_gain() {
+    use crate::ducking::{DuckGain, apu_tap, publish};
+    static DUCK: DuckGain = DuckGain::new();
+    let user = &raw const DUCK as usize;
+    let first = |stream: u32| {
+        let mut buf = [1.0_f32; 256];
+        // SAFETY: a live static and 128 stereo frames.
+        unsafe { apu_tap(user, stream, 2, buf.as_mut_ptr(), 128) };
+        buf[0]
+    };
+    for (a, b) in [(0, 256), (64, 320), (16, 272)] {
+        publish(&DUCK, 1.0);
+        first(a);
+        first(b);
+        publish(&DUCK, 0.5);
+        // Each still ramps from where it was left instead of jumping to the target.
+        assert!(first(a) > 0.9 && first(b) > 0.9, "{a} {b}");
+    }
+}
+
+#[test]
+fn non_finite_listener_yaw_is_ignored_by_shots_and_bullets() {
+    if require_sounds_dir().is_none() {
+        return;
+    }
+    let cfg = BgsConfig::default();
+    let pack = bank().pack("pistol_A").unwrap();
+    let pos = Vec3::new(0.0, 5.0, 0.0);
+    let bullet = BulletEvent {
+        closest_point: pos,
+        travel_m: 20.0,
+        speed_mps: 600.0,
+    };
+    for yaw_rad in [f32::NAN, f32::INFINITY] {
+        let listener = Listener {
+            yaw_rad,
+            ..Listener::default()
+        };
+        let mut engine = DspEngine::default();
+        engine.trigger_shot(pack, &cfg, &shot_at(pos), &listener, &outdoor());
+        engine.trigger_bullet(&cfg, &bullet, &listener);
+        assert!(!engine.is_active());
+    }
 }
 
 #[test]
@@ -2844,6 +2916,25 @@ fn glass_tyres_fibreglass_and_liquids_have_their_rows() {
 }
 
 #[test]
+fn metal_strike_punches_low_mid_and_clanks() {
+    use crate::dsp::filters::{Rng, lowpass};
+    use crate::dsp::shape::impact;
+    for seed in 1..32 {
+        let metal = impact(3, false, &mut Rng(seed));
+        // No ricochet: the whole strike is over within the clank window.
+        assert!((1_680..=2_256).contains(&metal.len()), "{}", metal.len());
+        let mut thwack = metal[..768].to_vec();
+        lowpass(&mut thwack, 600.0);
+        assert!(power(&thwack) > 1e-4, "{seed}: {}", power(&thwack));
+        // The plate is still ringing after the 16 ms strike has ended.
+        let clank = power(&metal[770..1_440]);
+        assert!(clank > 1e-5, "{seed}: {clank}");
+        let ricochet = impact(3, true, &mut Rng(seed));
+        assert!(ricochet.iter().all(|x| x.is_finite() && x.abs() < 2.0));
+    }
+}
+
+#[test]
 fn plaster_and_water_strikes_differ_from_concrete() {
     use crate::dsp::filters::Rng;
     use crate::dsp::shape::impact;
@@ -3044,11 +3135,11 @@ fn loose_dirt_thuds_where_metal_ricochets() {
     use crate::dsp::shape::{impact, ricochet_chance};
     let (dirt, metal) = (material_index(0xD4FA_C01D), material_index(0x8286_2010));
     assert_eq!(ricochet_chance(dirt), 0.0);
-    assert!(ricochet_chance(metal) > 0.5);
+    assert!(ricochet_chance(metal) > 0.15 && ricochet_chance(metal) <= 0.30);
     let dirt = impact(dirt, false, &mut Rng(7));
     let metal = impact(metal, true, &mut Rng(7));
-    assert!(dirt.len() <= 1_200 && metal.len() >= 5_760);
-    assert!(power(&metal[2_400..]) > 0.05);
+    assert!(dirt.len() <= 1_200 && metal.len() >= 4_500);
+    assert!(power(&metal[2_400..]) > 5e-3);
 }
 
 #[test]

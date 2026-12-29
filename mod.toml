@@ -1,5 +1,5 @@
 name = "Toucan's Better Gun Sounds"
-version = "1.0.5"
+version = "1.0.6"
 author = "mr.toucann"
 description = "Layered gunshots with distance physics, speed-of-sound delay, binaural positioning, occlusion, reverb and bullet cracks."
 library = "libbgs_better_gun_sounds.so"

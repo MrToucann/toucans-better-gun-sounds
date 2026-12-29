@@ -346,10 +346,10 @@ pub(crate) fn dry_shot(clip: &[f32], class: WeaponClass, s: &Shaping, rng: &mut 
 /// How often a strike on this material row throws a ricochet; soft surfaces never do.
 pub(crate) fn ricochet_chance(material: u8) -> f32 {
     match material {
-        3 => 0.65,
-        4 => 0.10,
+        3 => 0.22,
+        4 => 0.06,
         1 | 2 | 5 | 7 | 8 => 0.0,
-        _ => 0.35,
+        _ => 0.15,
     }
 }
 
@@ -379,8 +379,30 @@ fn water_impact(rng: &mut Rng) -> Vec<f32> {
     out
 }
 
-/// One bullet strike at 1 m: an 8-25 ms band-passed snap, glass tinkle or soft thud, and
-/// optionally a falling, fluttering ricochet whine.
+/// A struck sheet-metal panel: three inharmonic modes that die within about 40 ms.
+fn plate_clank(out: &mut Vec<f32>, rng: &mut Rng) {
+    let at = (rng.unit() * 0.002 * FS) as usize;
+    let len = ((0.035 + 0.010 * rng.unit()) * FS) as usize;
+    if out.len() < at + len {
+        out.resize(at + len, 0.0);
+    }
+    // (lowest Hz, spread Hz, decay s, level)
+    for (base, spread, tau, level) in [
+        (700.0, 250.0, 0.014, 0.055),
+        (1_400.0, 500.0, 0.011, 0.042),
+        (2_500.0, 700.0, 0.008, 0.028),
+    ] {
+        let hz = base + spread * rng.unit();
+        for (i, x) in out[at..at + len].iter_mut().enumerate() {
+            let t = i as f32 / FS;
+            let env = (t / 0.0005).min(1.0) * (-t / tau).exp() * (1.0 - i as f32 / len as f32);
+            *x += level * env * (std::f32::consts::TAU * hz * t).sin();
+        }
+    }
+}
+
+/// One bullet strike at 1 m: an 8-25 ms band-passed snap, glass tinkle, soft thud or
+/// hollow-metal clank, and optionally the gritty whiz of a tumbling ricochet.
 pub(crate) fn impact(material: u8, ricochet: bool, rng: &mut Rng) -> Vec<f32> {
     if material == 8 {
         return water_impact(rng);
@@ -389,7 +411,7 @@ pub(crate) fn impact(material: u8, ricochet: bool, rng: &mut Rng) -> Vec<f32> {
     let (seconds, centre, level, thud) = match material {
         1 => (0.019, 1_700.0, 0.80, 0.08), // plaster / stucco / plastic: a dry mid snap
         2 => (0.018, 900.0, 0.60, 0.25),   // wood
-        3 => (0.010, 5_000.0, 0.80, 0.0),  // metal
+        3 => (0.016, 3_200.0, 0.85, 0.22), // metal
         4 => (0.022, 6_500.0, 0.75, 0.0),  // glass
         5 => (0.020, 1_200.0, 0.40, 0.15), // foliage
         6 => (0.014, 3_800.0, 0.80, 0.0),  // asphalt / stone
@@ -407,6 +429,9 @@ pub(crate) fn impact(material: u8, ricochet: bool, rng: &mut Rng) -> Vec<f32> {
         let env = (t / 0.0004).min(1.0) * (-t / (seconds * 0.25)).exp() * (1.0 - t / seconds);
         let noise = rng.noise();
         *x = env * (level * (high.low(noise) - low.low(noise)) + 4.0 * thud * body.low(noise));
+    }
+    if material == 3 {
+        plate_clank(&mut out, rng);
     }
     if material == 4 {
         // Sparse shards ringing after the crack.
@@ -430,36 +455,39 @@ pub(crate) fn impact(material: u8, ricochet: bool, rng: &mut Rng) -> Vec<f32> {
     if ricochet {
         let metal = material == 3;
         let start = if metal {
-            3_600.0 + 1_900.0 * rng.unit()
+            1_900.0 + 1_100.0 * rng.unit()
         } else {
-            2_400.0 + 1_600.0 * rng.unit()
+            1_400.0 + 900.0 * rng.unit()
         };
-        let end = 900.0 + 900.0 * rng.unit();
-        let length = 0.12 + 0.16 * rng.unit();
-        let flutter = 25.0 + 20.0 * rng.unit();
-        let (amp, grit) = if metal { (0.22, 0.0) } else { (0.14, 0.45) };
+        let end = 550.0 + 550.0 * rng.unit();
+        let length = 0.09 + 0.09 * rng.unit();
+        let tumble = 35.0 + 30.0 * rng.unit();
+        let (amp, grit) = if metal { (0.11, 0.55) } else { (0.08, 0.70) };
         let len = (length * FS) as usize;
         let at = (0.004 * FS) as usize;
         if out.len() < at + len {
             out.resize(at + len, 0.0);
         }
-        let mut rough = OnePole::new(900.0);
+        let (mut rough, mut air_top, mut air_floor) = (
+            OnePole::new(900.0),
+            OnePole::new(3_500.0),
+            OnePole::new(1_200.0),
+        );
         let mut phase = 0.0_f32;
         for (i, x) in out[at..at + len].iter_mut().enumerate() {
             let t = i as f32 / FS;
             let u = i as f32 / len as f32;
-            let wobble = (std::f32::consts::TAU * flutter * t).sin();
-            let hz = start * (end / start).powf(u) * (1.0 + 0.025 * wobble);
+            let wobble = (std::f32::consts::TAU * tumble * t).sin();
+            let hz = start * (end / start).powf(u.powf(0.65)) * (1.0 + 0.008 * wobble);
             phase = (phase + std::f32::consts::TAU * hz / FS) % std::f32::consts::TAU;
             let env = (t / 0.003).min(1.0) * (-3.5 * u).exp() * (1.0 - u);
-            // Stone and concrete roughen the tone with slow noise.
+            // The deformed bullet spins, so its loudness flutters.
+            let flutter = 0.65 + 0.35 * wobble;
+            // Slow noise roughens the tone and a band of air noise rides on it.
             let tone = phase.sin() * (1.0 + grit * 4.0 * rough.low(rng.noise()));
-            let shimmer = if metal {
-                0.3 * (2.0 * phase).sin()
-            } else {
-                0.0
-            };
-            *x += amp * env * (tone + shimmer);
+            let air = air_top.low(rng.noise());
+            let whiz = air - air_floor.low(air);
+            *x += amp * env * flutter * (tone + 2.5 * grit * whiz);
         }
     }
     out

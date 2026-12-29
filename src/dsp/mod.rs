@@ -328,7 +328,10 @@ impl DspEngine {
         listener: &Listener,
         env: &EnvironmentProfile,
     ) {
-        if !cfg.flag(Param::Enabled) || (!shot.mine && !cfg.flag(Param::NpcShots)) {
+        if !cfg.flag(Param::Enabled)
+            || (!shot.mine && !cfg.flag(Param::NpcShots))
+            || !listener.yaw_rad.is_finite()
+        {
             return;
         }
         self.set_master(cfg);
@@ -655,7 +658,7 @@ impl DspEngine {
 
     /// Supersonic N-wave crack, or a Doppler whoosh for any bullet passing within 15 m.
     pub fn trigger_bullet(&mut self, cfg: &BgsConfig, bullet: &BulletEvent, listener: &Listener) {
-        if !cfg.flag(Param::Enabled) {
+        if !cfg.flag(Param::Enabled) || !listener.yaw_rad.is_finite() {
             return;
         }
         self.set_master(cfg);
@@ -748,9 +751,10 @@ impl DspEngine {
         let ricochet = self.rng.unit() < shape::ricochet_chance(impact.material);
         let mut buf = shape::impact(impact.material, ricochet, &mut self.rng);
         buf.resize(buf.len() + 480, 0.0);
+        // Filter after the stretch, so slow motion does not drag the cutoff down with it.
+        let mut buf = shape::stretch(buf, sanitize_time_scale(impact.time_scale));
         lowpass(&mut buf, cutoff);
         buf.iter_mut().for_each(|x| *x *= level);
-        let buf = shape::stretch(buf, sanitize_time_scale(impact.time_scale));
         let delay = acoustics::delay_samples_at(dist, cfg.get(Param::SpeedOfSound), 48_000);
         self.push(delay, listener.head(impact.pos).render(&buf), TAIL);
     }
