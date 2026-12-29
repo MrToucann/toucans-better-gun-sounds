@@ -3,7 +3,7 @@
 
 use std::io;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
@@ -147,7 +147,7 @@ fn step(
 }
 
 /// Restores unity gain however the audio thread ends.
-struct Unduck(Option<&'static AtomicU32>);
+struct Unduck(Option<&'static ducking::DuckGain>);
 
 impl Unduck {
     fn publish(&self, gain: f32) {
@@ -174,7 +174,7 @@ pub struct Feeder {
 impl Feeder {
     pub fn spawn(audio: Audio, stream: u32, engine: DspEngine) -> io::Result<Self> {
         Self::start_ducking(
-            Some(&ducking::DUCK_GAIN_BITS),
+            Some(&ducking::DUCK_GAIN),
             stream,
             engine,
             move || audio.stream_queued(stream),
@@ -199,7 +199,7 @@ impl Feeder {
 
     /// `start` that also publishes the mixer's ducking gain.
     pub(crate) fn start_ducking(
-        duck: Option<&'static AtomicU32>,
+        duck: Option<&'static ducking::DuckGain>,
         stream: u32,
         mut engine: DspEngine,
         queued: impl Fn() -> usize + Send + 'static,

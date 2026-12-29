@@ -169,7 +169,9 @@ impl IrKey {
             rate: (rt * 20.0).round() as u32,
             centre: std::array::from_fn(|b| (moment[b] / sum[b].max(1e-12)).round() as u32),
             level: std::array::from_fn(|b| {
-                (10.0 * (sum[b] / top).max(1e-6).log10() / 3.0).round() as i32
+                // Via `ln`: `log10f` would raise the required glibc version.
+                let db = 10.0 * (sum[b] / top).max(1e-6).ln() * std::f32::consts::LOG10_E;
+                (db / 3.0).round() as i32
             }),
             onset: onset.unwrap_or(0),
             dist: (dist_m / 10.0).round() as u32,

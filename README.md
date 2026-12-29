@@ -21,13 +21,13 @@ Native Linux (`.so`, PengVIn ABI v1.2+ — works on Stable & Nightly) native por
 - **Mechanical Action:** bolt/slide click-clack behind each blast (`mechanical_action`). A pack can replace it with a 48 kHz mono 16-bit `<pack>_mech.wav` or `mech_<class>.wav`.
 
 ## Installation
-1. Download `toucans-better-gun-sounds-v1.0.4-linux.zip` (all-in-one: includes the compiled `.so`, `mod.toml`, and the CC0 `sounds/default/` pack) and extract `toucans-better-gun-sounds/` into `~/.local/share/PengVIn/mods/`.
+1. Download `toucans-better-gun-sounds-v1.0.5-linux.zip` (all-in-one: includes the compiled `.so`, `mod.toml`, and the CC0 `sounds/default/` pack) and extract `toucans-better-gun-sounds/` into `~/.local/share/PengVIn/mods/`.
 2. Enable **Toucan's Better Gun Sounds** in PengVIn and launch Story Mode.
    - Press **`End`** in-game to A/B toggle between BGS and base-game audio.
    - Adjust sliders or switch sound packs under **Pause → Settings → PengVIn → Mods**.
 
 ## Custom Sound Packs
-Put a pack in `<data_dir>/sounds/<pack>/` (the mod's data folder, preserved across launcher updates) or in `<mod_dir>/sounds/<pack>/`. A name found in both loads from `<data_dir>`. The list is read when the mod loads.
+Put a pack in `<data_dir>/sounds/<pack>/` (the mod's data folder, preserved across launcher updates) or in `<mod_dir>/sounds/<pack>/`. A name found in both loads from `<data_dir>`. The list is read when the mod loads. `sound_pack = <pack>` in `overrides.ini` picks one by name while the menu shows `default`. A partial or missing pack falls back to the shipped `<mod_dir>/sounds/default/`.
 
 ## Building from Source
 Requires Rust 1.100.1 (pinned in `rust-toolchain.toml`). The [PengVIn](https://pengvin.org) `pengvin-mod` SDK is vendored in `sdk/pengvin-mod/` (MIT), so no other checkout is needed:

@@ -74,6 +74,7 @@ pub const OVERRIDES_TEMPLATE: &str = "\
 ; BGS per-weapon overrides. Edit, then press Reload Overrides in Pause > Settings > PengVIn > Mods.
 ; Lines starting with ; are ignored. Weapon ids are the hex weapon hashes.
 [Per weapon]
+; sound_pack = mypack             ; folder under sounds/, used while the menu shows default
 ; shot_weapon_362C337E = 1.2      ; level of one weapon
 ; weapon_362C337E = pistol_B      ; sound set used by one weapon
 ; thump_pistol = 3                ; a whole class: pistol revolver smg shotgun rifle sniper lmg
@@ -108,7 +109,8 @@ pub struct SettingsIds {
 }
 
 /// `ini` texts, then the menu: the menu wins for every global it shows (including Enabled),
-/// while per-weapon and class overrides from `ini` still win over it.
+/// while per-weapon and class overrides from `ini` still win over it. The sound pack is the
+/// exception: a menu left on `default` defers to the pack `ini` names.
 pub fn build_config(values: &Values, ini: &[String]) -> (BgsConfig, Vec<String>) {
     let mut config = BgsConfig::default();
     if values.pistol_level.is_finite() {
@@ -121,7 +123,9 @@ pub fn build_config(values: &Values, ini: &[String]) -> (BgsConfig, Vec<String>)
     for &(param, value) in &values.params {
         config.set(param, value);
     }
-    config.sound_pack.clone_from(&values.pack);
+    if values.pack != "default" {
+        config.sound_pack.clone_from(&values.pack);
+    }
     (config, rejected)
 }
 

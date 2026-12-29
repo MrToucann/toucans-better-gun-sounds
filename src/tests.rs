@@ -183,7 +183,10 @@ fn distance_reduces_level_and_treble() {
     let results: Vec<(f64, f64)> = [5.0, 30.0, 100.0, 300.0, 500.0]
         .map(|d| {
             let out = render_shot(&cfg, shot_at(Vec3::new(0.0, d, 0.0)), &outdoor());
-            (10.0 * energy(&out).log10(), brightness(&out))
+            (
+                10.0 * energy(&out).ln() * std::f64::consts::LOG10_E,
+                brightness(&out),
+            )
         })
         .to_vec();
     for pair in results.windows(2) {
@@ -1491,7 +1494,7 @@ fn bass_shelf_is_second_order_at_200_hz() {
             .map(|i| (std::f32::consts::TAU * hz * i as f32 / 48_000.0).sin())
             .collect();
         let y: Vec<f32> = x.iter().map(|&x| shelf.process(x)).collect();
-        20.0 * (rms(&y[24_000..]) / rms(&x[24_000..])).log10()
+        20.0 * (rms(&y[24_000..]) / rms(&x[24_000..])).ln() * std::f32::consts::LOG10_E
     };
     assert!(gain(80.0) < -4.0, "{}", gain(80.0));
     assert!(gain(4_000.0).abs() < 0.1, "{}", gain(4_000.0));
@@ -1537,7 +1540,9 @@ fn close_shots_are_loud_and_distance_still_counts() {
         let peaks = renders
             .each_ref()
             .map(|r| r.iter().flatten().fold(0.0_f32, |m, x| m.max(x.abs())));
-        let levels = renders.each_ref().map(|r| 10.0 * energy(r).log10());
+        let levels = renders
+            .each_ref()
+            .map(|r| 10.0 * energy(r).ln() * std::f64::consts::LOG10_E);
         let tail = [(0.3, 0.8), (0.8, 1.6), (1.6, 2.4)].map(|(from, to): (f32, f32)| {
             let range = (from * 48_000.0) as usize..(to * 48_000.0) as usize;
             energy(&renders[0][range.clone()]) / range.len() as f64
@@ -2256,12 +2261,15 @@ fn ducking_glides_in_over_the_attack_then_recovers() {
 
 #[test]
 fn apu_tap_is_safe_and_scales_in_place() {
-    use crate::ducking::{apu_tap, publish};
-    use std::sync::atomic::AtomicU32;
-    static GAIN: AtomicU32 = AtomicU32::new(0);
+    use crate::ducking::{DuckGain, apu_tap, publish};
+    static GAIN: DuckGain = DuckGain::new();
     let user = &raw const GAIN as usize;
     let run = |gain: f32, buf: &mut [f32], channels: u16| {
         publish(&GAIN, gain);
+        // One throwaway frame, so the checked packet starts already at `gain`.
+        let mut settle = [0.0_f32; 16];
+        // SAFETY: a live static and one frame of at most 16 channels.
+        unsafe { apu_tap(user, 7, channels, settle.as_mut_ptr(), 1) };
         let frames = buf.len() / usize::from(channels.max(1));
         // SAFETY: a live static and a buffer of `frames * channels` floats.
         unsafe { apu_tap(user, 7, channels, buf.as_mut_ptr(), frames) };
@@ -2783,8 +2791,230 @@ fn material_table_is_strictly_sorted() {
     assert!(
         MATERIAL_HASHES
             .iter()
-            .all(|&(_, row)| (1..8).contains(&row))
+            .all(|&(_, row)| (1..MATERIALS.len()).contains(&usize::from(row)))
     );
+}
+
+#[test]
+fn glass_tyres_fibreglass_and_liquids_have_their_rows() {
+    use crate::dsp::shape::ricochet_chance;
+    let rows: [(u8, &[u32]); 4] = [
+        (
+            4,
+            &[
+                0xB513_414C,
+                0xF730_8D2D,
+                0x4834_EBE7,
+                0x0D55_C329,
+                0x8302_E32E,
+                0x3736_8301,
+                0xFF43_D636,
+            ],
+        ),
+        (
+            5,
+            &[
+                0x5579_C244,
+                0x7A18_4A04,
+                0xB685_CC93,
+                0xC8A1_0BD4,
+                0x68C4_3B9E,
+            ],
+        ),
+        (1, &[0xD52F_0F8F]),
+        (
+            8,
+            &[
+                0x520B_F466,
+                0x37A3_977D,
+                0x367E_73FA,
+                0xE933_5767,
+                0x54D5_877E,
+            ],
+        ),
+    ];
+    for (row, hashes) in rows {
+        for &hash in hashes {
+            assert_eq!(material_index(hash), row, "0x{hash:08X}");
+        }
+    }
+    for row in [1, 5, 8] {
+        assert_eq!(ricochet_chance(row), 0.0, "row {row}");
+    }
+}
+
+#[test]
+fn plaster_and_water_strikes_differ_from_concrete() {
+    use crate::dsp::filters::Rng;
+    use crate::dsp::shape::impact;
+    let strike = |row: u8, ricochet: bool| {
+        let mono = impact(row, ricochet, &mut Rng(11));
+        assert!(mono.iter().all(|x| x.is_finite() && x.abs() < 2.0));
+        assert!(mono.iter().any(|x| x.abs() > 0.1), "row {row} is silent");
+        mono
+    };
+    let bright = |mono: &[f32]| brightness(&mono.iter().map(|&x| [x, x]).collect::<Vec<_>>());
+    let (concrete, plaster, water) = (strike(0, false), strike(1, false), strike(8, false));
+    assert!(bright(&plaster) < 0.8 * bright(&concrete));
+    assert!(bright(&water) < bright(&concrete));
+    // A plunge and a spray that outlast the dry snap, and never a whine.
+    assert!(water.len() > 5 * concrete.len());
+    assert!(power(&water[2_400..]) > 1e-5);
+    assert_eq!(strike(8, true), water);
+}
+
+#[test]
+fn first_person_weight_blends_with_camera_distance() {
+    use crate::dsp::shape::first_person_weight;
+    for (mine, dist, want) in [
+        (true, 0.0, 1.0),
+        (true, 0.89, 1.0),
+        (true, 1.2, 0.5),
+        (true, 1.5, 0.0),
+        (true, 4.0, 0.0),
+        (false, 0.0, 0.0),
+        (false, 1.2, 0.0),
+    ] {
+        let got = first_person_weight(mine, dist);
+        assert!((got - want).abs() < 1e-4, "{mine} {dist}: {got}");
+    }
+}
+
+#[test]
+fn only_the_players_close_shot_gains_presence() {
+    let Some(_) = require_sounds_dir() else {
+        return;
+    };
+    let mut cfg = BgsConfig::default();
+    for key in ["echo", "reverb", "tail", "distant", "ground_echo"] {
+        assert!(cfg.apply(key, "0"));
+    }
+    let play = |mine: bool, dist: f32| {
+        let shot = ShotEvent {
+            mine,
+            ..shot_at(Vec3::new(0.0, dist, 0.0))
+        };
+        render_shot(&cfg, shot, &outdoor())
+    };
+    let [first, middle, third] = [0.5, 1.2, 2.0].map(|d| play(true, d));
+    assert_eq!(third, play(true, 3.0));
+    assert!(brightness(&first) > brightness(&middle));
+    assert!(brightness(&middle) > brightness(&third));
+    assert!(first.iter().flatten().all(|x| x.abs() <= 1.0));
+    // Another shooter only arrives later from further off.
+    let (close, far) = (play(false, 0.5), play(false, 1.4));
+    let lag = delay_samples(1.4) - delay_samples(0.5);
+    assert!(
+        close[..48_000]
+            .iter()
+            .zip(&far[lag..])
+            .all(|(a, b)| (a[0] - b[0]).abs() < 1e-5 && (a[1] - b[1]).abs() < 1e-5)
+    );
+}
+
+#[test]
+fn ducking_ramps_each_stream_without_a_step() {
+    use crate::ducking::{DuckGain, apu_tap, publish};
+    static DUCK: DuckGain = DuckGain::new();
+    let user = &raw const DUCK as usize;
+    let tap = |stream: u32| {
+        let mut buf = [1.0_f32; 256];
+        // SAFETY: a live static and 128 stereo frames.
+        unsafe { apu_tap(user, stream, 2, buf.as_mut_ptr(), 128) };
+        buf.as_chunks::<2>().0.to_vec()
+    };
+    for stream in [3, 4] {
+        assert!(tap(stream).iter().all(|f| *f == [1.0; 2]));
+    }
+    publish(&DUCK, 0.5);
+    for stream in [3, 4] {
+        let out = tap(stream);
+        assert!(out.iter().all(|f| f[0] == f[1]));
+        let mut previous = 1.0;
+        for frame in &out[..64] {
+            let step = previous - frame[0];
+            assert!((step - 0.5 / 64.0).abs() < 1e-5, "{stream}: {step}");
+            previous = frame[0];
+        }
+        assert!(out[63..].iter().all(|f| *f == [0.5; 2]));
+        assert!(tap(stream).iter().all(|f| *f == [0.5; 2]));
+    }
+    publish(&DUCK, 1.0);
+    let out = tap(3);
+    assert!(out[0][0] < 0.52 && out[63] == [1.0; 2]);
+}
+
+/// A complete pack of constant `level` clips.
+fn write_pack(dir: &Path, level: i16) {
+    std::fs::create_dir_all(dir).unwrap();
+    let data: Vec<u8> = std::iter::repeat_n(level.to_le_bytes(), 64)
+        .flatten()
+        .collect();
+    let mut wav = b"RIFF\0\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0".to_vec();
+    wav.extend(48_000_u32.to_le_bytes());
+    wav.extend(96_000_u32.to_le_bytes());
+    wav.extend(b"\x02\0\x10\0data");
+    wav.extend((data.len() as u32).to_le_bytes());
+    wav.extend(data);
+    for pack in PACKS {
+        for suffix in ["shot1", "shot2", "shot3", "shot4", "tail"] {
+            std::fs::write(dir.join(format!("{pack}_{suffix}.wav")), &wav).unwrap();
+        }
+    }
+}
+
+#[test]
+fn partial_packs_fall_back_to_the_shipped_default_and_ini_names_one() {
+    use crate::assets::sound_roots;
+    let base = scratch("fallback");
+    let (data, shipped) = (base.join("data"), base.join("mod"));
+    write_pack(&shipped.join("sounds/default"), 8_192);
+    write_pack(&data.join("sounds/other"), 4_096);
+    std::fs::create_dir_all(data.join("sounds/default")).unwrap();
+    std::fs::write(data.join("sounds/default/pistol_A_shot1.wav"), b"").unwrap();
+    let mod_dir = shipped.to_str().unwrap();
+    let roots = sound_roots(data.to_str().unwrap(), mod_dir);
+
+    let mut core = Core::default();
+    let sample = |core: &Core| {
+        core.assets
+            .as_ref()
+            .unwrap()
+            .pack("pistol_A")
+            .unwrap()
+            .shots[0][0]
+    };
+    let mut errors = Vec::new();
+    let mut switch = |core: &mut Core, name: &str| {
+        errors.clear();
+        let loaded = core.switch_pack(&roots, mod_dir, name, &mut errors);
+        (loaded.unwrap(), errors.len())
+    };
+
+    // The menu on `default` defers to the name in the ini; any other choice wins.
+    let pack_for = |menu: &str, ini: &str| {
+        let values = Values {
+            params: Vec::new(),
+            pistol_level: 1.0,
+            pack: menu.into(),
+        };
+        settings::build_config(&values, &[ini.to_owned()])
+            .0
+            .sound_pack
+    };
+    assert_eq!(pack_for("default", ""), "default");
+    assert_eq!(pack_for("menu", "sound_pack = other"), "menu");
+    let named = pack_for("default", "sound_pack = other");
+    assert_eq!(named, "other");
+
+    assert_eq!(switch(&mut core, &named), ("other".into(), 0));
+    assert_eq!(sample(&core), 0.125);
+    for partial in ["default", "missing"] {
+        assert_eq!(switch(&mut core, &named), ("other".into(), 0));
+        assert_eq!(switch(&mut core, partial), ("default".into(), 1));
+        assert_eq!(sample(&core), 0.25);
+    }
+    std::fs::remove_dir_all(base).unwrap();
 }
 
 #[test]

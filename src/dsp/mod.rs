@@ -382,7 +382,11 @@ impl DspEngine {
             self.round_robin.wrapping_add(self.rng.next() % 2) as usize % pack.shots.len();
         self.round_robin = self.round_robin.wrapping_add(1);
         let mut direct = self.shape(&pack.shots[variant], cfg, class, shot);
-        let action = p(Param::MechanicalAction) * (p(Param::Shot) / 2.0).min(1.5);
+        // The player's action sits by the ear in first person.
+        let near = shape::first_person_weight(shot.mine, dist);
+        let action = p(Param::MechanicalAction)
+            * (p(Param::Shot) / 2.0).min(1.5)
+            * (1.0 + shape::NEAR_ACTION_BOOST * near);
         if action > 0.0 {
             let recorded = pack.mech.as_deref();
             shape::add_action(
@@ -396,6 +400,13 @@ impl DspEngine {
         }
         // Room for the filters to ring out.
         direct.resize(direct.len() + 960, 0.0);
+        if near > 0.0 {
+            high_shelf(
+                &mut direct,
+                shape::NEAR_SHELF_HZ,
+                shape::NEAR_SHELF_DB * near,
+            );
+        }
         lowpass(&mut direct, cutoff);
         // Reflections and reverb are fed from `direct`, so they inherit this.
         let voice_scale = if shot.suppressed {
@@ -494,7 +505,8 @@ impl DspEngine {
             (x, space::echo_cutoff_hz(path, bounce, muffle))
         };
         let scatter = |x: &[f32], bounce: u8, material: u8, seed: u32| {
-            let scatter = acoustics::MATERIALS[usize::from(material.min(7))][4];
+            let scatter =
+                acoustics::MATERIALS[usize::from(material).min(acoustics::MATERIALS.len() - 1)][4];
             space::velvet(x, 0.003 + f32::from(bounce) * 0.0015, scatter, seed)
         };
 

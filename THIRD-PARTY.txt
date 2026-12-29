@@ -4,7 +4,7 @@ BGS - Better Gun Sounds
   https://github.com/Kepyyy/BGS-Better-Gun-Sounds
   MIT License, Copyright (c) 2026 Kepyyy
   Original Windows mod concept and design; material table in src/acoustics.rs
-  (from src/engine/game_tables.h, build 1.0.2.1).
+  (from src/engine/game_tables.h and src/engine/bounces.h, build 1.0.2.1).
   The license below is also in LICENSE-BGS.
 
   MIT License

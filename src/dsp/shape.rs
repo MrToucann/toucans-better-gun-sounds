@@ -81,6 +81,22 @@ fn action_of(class: WeaponClass) -> (f32, f32, f32, f32, f32) {
     }
 }
 
+/// Full first-person balance inside this muzzle-to-camera distance, none from the second.
+const NEAR_M: f32 = 0.9;
+const FAR_M: f32 = 1.5;
+pub(crate) const NEAR_ACTION_BOOST: f32 = 0.2;
+pub(crate) const NEAR_SHELF_HZ: f32 = 4_000.0;
+pub(crate) const NEAR_SHELF_DB: f32 = 1.75;
+
+/// `1` for the player's own shot in first person, blending to `0` in third person.
+pub(crate) fn first_person_weight(mine: bool, dist_m: f32) -> f32 {
+    if mine && dist_m.is_finite() {
+        1.0 - smoothstep((dist_m - NEAR_M) / (FAR_M - NEAR_M))
+    } else {
+        0.0
+    }
+}
+
 /// Mixes the bolt or slide cycle behind the blast, recorded if the pack has one.
 pub(crate) fn add_action(
     out: &mut Vec<f32>,
@@ -332,17 +348,46 @@ pub(crate) fn ricochet_chance(material: u8) -> f32 {
     match material {
         3 => 0.65,
         4 => 0.10,
-        2 | 5 | 7 => 0.0,
+        1 | 2 | 5 | 7 | 8 => 0.0,
         _ => 0.35,
     }
+}
+
+/// A bullet entering water: a damped plunge thump, then a spray of filtered noise.
+fn water_impact(rng: &mut Rng) -> Vec<f32> {
+    let mut out = Vec::new();
+    let (mut muffle, mut top, mut floor) = (
+        OnePole::new(300.0),
+        OnePole::new(4_500.0),
+        OnePole::new(900.0),
+    );
+    let mut phase = 0.0_f32;
+    for (i, x) in span(&mut out, 0.22).iter_mut().enumerate() {
+        let t = i as f32 / FS;
+        let noise = rng.noise();
+        // The cavity closing: the pitch falls from 170 Hz towards 60 Hz.
+        phase = (phase + std::f32::consts::TAU * (60.0 + 110.0 * (-t / 0.02).exp()) / FS)
+            % std::f32::consts::TAU;
+        let thump = (0.55 * phase.sin() + 1.5 * muffle.low(noise))
+            * (t / 0.002).min(1.0)
+            * (-t / 0.028).exp();
+        let band = top.low(noise);
+        let spray = (band - floor.low(band)) * smoothstep((t - 0.006) / 0.018) * (-t / 0.055).exp();
+        let fade = 1.0 - smoothstep((t - 0.17) / 0.05);
+        *x = (thump + 0.7 * spray) * fade;
+    }
+    out
 }
 
 /// One bullet strike at 1 m: an 8-25 ms band-passed snap, glass tinkle or soft thud, and
 /// optionally a falling, fluttering ricochet whine.
 pub(crate) fn impact(material: u8, ricochet: bool, rng: &mut Rng) -> Vec<f32> {
+    if material == 8 {
+        return water_impact(rng);
+    }
     // (seconds, band centre Hz, level, low thud level)
     let (seconds, centre, level, thud) = match material {
-        1 => (0.016, 3_000.0, 0.75, 0.0),  // brick
+        1 => (0.019, 1_700.0, 0.80, 0.08), // plaster / stucco / plastic: a dry mid snap
         2 => (0.018, 900.0, 0.60, 0.25),   // wood
         3 => (0.010, 5_000.0, 0.80, 0.0),  // metal
         4 => (0.022, 6_500.0, 0.75, 0.0),  // glass

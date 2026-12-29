@@ -174,6 +174,30 @@ impl Core {
         Some(indoor)
     }
 
+    /// Loads pack `name` from `roots`; a partial or missing one falls back to the shipped
+    /// `default` under `mod_dir`. Returns the loaded name, or `None` when the old pack stays.
+    pub fn switch_pack(
+        &mut self,
+        roots: &[PathBuf],
+        mod_dir: &str,
+        name: &str,
+        errors: &mut Vec<String>,
+    ) -> Option<String> {
+        let root = assets::pack_root(roots, name).unwrap_or(Path::new("sounds"));
+        match self.load_pack(root, name) {
+            Ok(()) => return Some(name.into()),
+            Err(error) => errors.push(format!("sound pack '{name}': {error}")),
+        }
+        let shipped = Path::new(mod_dir).join("sounds");
+        match self.load_pack(&shipped, "default") {
+            Ok(()) => Some("default".into()),
+            Err(error) => {
+                errors.push(format!("shipped sound pack: {error}"));
+                None
+            }
+        }
+    }
+
     /// Sound pack entry for a weapon, honoring overrides.
     /// [`weapons::is_firearm`] with the user's `overrides.ini` applied.
     pub fn is_firearm(&self, weapon_hash: u32, armed_with_gun: Option<bool>) -> bool {
@@ -226,6 +250,8 @@ struct State {
     core: Core,
     values: Option<Values>,
     pack: String,
+    /// The pack last asked for, which differs from `pack` after a fallback.
+    requested: String,
     trigger: ShotTrigger,
     /// Shots written to the diagnostic log this session.
     logged_shots: u32,
@@ -277,26 +303,21 @@ impl BgsMod {
         }
         state.core.config = config;
         state.core.set_master();
-        if state.pack != values.pack {
+        let wanted = state.core.config.sound_pack.clone();
+        // A fallback is retried only for a new choice or an explicit reload.
+        if state.requested != wanted || (force && state.pack != wanted) {
             let roots = assets::sound_roots(self.host.data_dir(), self.host.mod_dir());
-            let root = assets::pack_root(&roots, &values.pack).unwrap_or(Path::new("sounds"));
-            match state.core.load_pack(root, &values.pack) {
-                Ok(()) => state.pack.clone_from(&values.pack),
-                Err(error) => {
-                    let line = format!("sound pack '{}': {error}", values.pack);
-                    self.host.log(LogLevel::Error, &line);
-                    if state.core.assets.is_none() {
-                        // The shipped pack, in case the user's `default` is what failed.
-                        let shipped = PathBuf::from(self.host.mod_dir()).join("sounds");
-                        match state.core.load_pack(&shipped, "default") {
-                            Ok(()) => state.pack = "default".into(),
-                            Err(error) => self
-                                .host
-                                .log(LogLevel::Error, &format!("no sounds loaded: {error}")),
-                        }
-                    }
-                }
+            let mut errors = Vec::new();
+            let loaded = state
+                .core
+                .switch_pack(&roots, self.host.mod_dir(), &wanted, &mut errors);
+            for line in errors {
+                self.host.log(LogLevel::Error, &line);
             }
+            if let Some(name) = loaded {
+                state.pack = name;
+            }
+            state.requested = wanted;
         }
         state.values = Some(values);
     }
@@ -341,7 +362,7 @@ impl BgsMod {
             Ok(feeder) => {
                 state.core.sink = Sink::Threaded(feeder);
                 if state.apu_tap.is_none() {
-                    let user = std::ptr::from_ref(&ducking::DUCK_GAIN_BITS) as usize;
+                    let user = std::ptr::from_ref(&ducking::DUCK_GAIN) as usize;
                     state.apu_tap = audio.register_apu_tap(ducking::apu_tap, user);
                     if state.apu_tap.is_none() {
                         self.host
@@ -743,7 +764,7 @@ impl NativeMod for BgsMod {
             feeder.stop();
             self.host.audio().stream_close(feeder.stream);
         }
-        ducking::publish(&ducking::DUCK_GAIN_BITS, 1.0);
+        ducking::publish(&ducking::DUCK_GAIN, 1.0);
     }
 }
 
