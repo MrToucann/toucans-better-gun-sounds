@@ -14,7 +14,7 @@ use crate::weapons::WeaponClass;
 const VK_END: u8 = 0x23;
 
 /// `(param, label, step)`.
-const SLIDERS: [(Param, &str, f64); 18] = [
+const SLIDERS: [(Param, &str, f64); 19] = [
     (Param::MixDucking, "Mix ducking", 0.05),
     (Param::MechanicalAction, "Mechanical action", 0.05),
     (Param::Volume, "Volume", 0.05),
@@ -33,6 +33,7 @@ const SLIDERS: [(Param, &str, f64); 18] = [
     (Param::Distant, "Distant echoes", 0.1),
     (Param::Crack, "Bullet crack", 0.1),
     (Param::BulletAir, "Bullet whoosh", 0.1),
+    (Param::Impacts, "Bullet impacts", 0.05),
 ];
 
 const TOGGLES: [(Param, &str, &str); 6] = [

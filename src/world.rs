@@ -261,6 +261,113 @@ pub fn closest_approach(bullet: &Bullet, ear: &Ear) -> Option<(Vec3, f32, f32)> 
     (0.25..=25.0).contains(&miss).then(|| (closest, miss, len_sq.sqrt()))
 }
 
+/// Farthest miss at which a subsonic bullet is audible.
+pub const WHOOSH_RANGE_M: f32 = 15.0;
+
+/// Farthest impact from the listener that is looked at.
+pub const IMPACT_RANGE_M: f32 = 35.0;
+pub const MAX_IMPACTS_PER_TICK: usize = 4;
+const IMPACT_DEDUP_M: f32 = 0.5;
+const IMPACT_DEDUP_S: f64 = 0.03;
+
+/// The last segment of a bullet that has left the pool.
+#[derive(Clone, Copy, Debug)]
+pub struct ImpactCandidate {
+    pub prev: Vec3,
+    pub cur: Vec3,
+    pub speed_mps: f32,
+}
+
+impl ImpactCandidate {
+    /// Where to look for the surface: along the flight line, at least 3 m and up to one
+    /// tick's travel past `cur`. None without a direction.
+    pub fn ray(&self) -> Option<(Vec3, Vec3)> {
+        let step = self.cur.distance(self.prev);
+        if !step.is_finite() || step <= 1e-3 {
+            return None;
+        }
+        let d = Vec3::new(self.cur.x - self.prev.x, self.cur.y - self.prev.y, self.cur.z - self.prev.z);
+        let reach = step.clamp(3.0, 20.0) / step;
+        let end = Vec3::new(self.cur.x + d.x * reach, self.cur.y + d.y * reach, self.cur.z + d.z * reach);
+        Some((self.prev, end))
+    }
+}
+
+/// Finds bullets that vanished between ticks: they struck something.
+#[derive(Default)]
+pub struct ImpactTracker {
+    live: HashMap<usize, ImpactCandidate>,
+    recent: Vec<(f64, Vec3)>,
+}
+
+impl ImpactTracker {
+    /// Nearest first, deduplicated and capped.
+    pub fn update(&mut self, bullets: &[Bullet], listener: Vec3, dt: f64, now_s: f64) -> Vec<ImpactCandidate> {
+        let finite = |v: Vec3| v.x.is_finite() && v.y.is_finite() && v.z.is_finite();
+        let live: HashMap<usize, ImpactCandidate> = bullets
+            .iter()
+            .filter(|b| finite(b.cur) && finite(b.prev))
+            .map(|b| {
+                let speed_mps = b.cur.distance(b.prev) / dt.max(0.004) as f32;
+                (b.ptr, ImpactCandidate { prev: b.prev, cur: b.cur, speed_mps })
+            })
+            .collect();
+        let mut gone: Vec<(f32, ImpactCandidate)> = self
+            .live
+            .iter()
+            .filter(|(ptr, old)| {
+                // A new segment far from where the old one ended is a reused address.
+                let jump = (old.cur.distance(old.prev) * 2.0).max(FlybyTracker::RECYCLED_M);
+                live.get(ptr).is_none_or(|new| new.prev.distance(old.cur) > jump)
+            })
+            .map(|(_, old)| (old.cur.distance(listener), *old))
+            .filter(|(dist, _)| *dist <= IMPACT_RANGE_M)
+            .collect();
+        self.live = live;
+        gone.sort_by(|a, b| a.0.total_cmp(&b.0));
+        self.recent.retain(|(at, _)| now_s - *at < IMPACT_DEDUP_S);
+        let mut out = Vec::new();
+        for (_, candidate) in gone {
+            if out.len() >= MAX_IMPACTS_PER_TICK {
+                break;
+            }
+            if self.recent.iter().any(|(_, at)| at.distance(candidate.cur) < IMPACT_DEDUP_M) {
+                continue;
+            }
+            self.recent.push((now_s, candidate.cur));
+            out.push(candidate);
+        }
+        out
+    }
+}
+
+/// Decides when the game's own impact test adds an impact the bullet pool missed.
+#[derive(Default)]
+pub struct ImpactGate {
+    was_hit: bool,
+    last_s: Option<f64>,
+}
+
+impl ImpactGate {
+    const COOLDOWN_S: f64 = 0.06;
+
+    /// The pool played an impact, so the same one must not sound again.
+    pub fn pool_fired(&mut self, now_s: f64) {
+        self.last_s = Some(now_s);
+    }
+
+    /// True on a rising edge of `hit` outside the cooldown.
+    pub fn poll(&mut self, hit: bool, now_s: f64) -> bool {
+        let rising = hit && !self.was_hit;
+        self.was_hit = hit;
+        let fire = rising && self.last_s.is_none_or(|t| now_s - t >= Self::COOLDOWN_S);
+        if fire {
+            self.last_s = Some(now_s);
+        }
+        fire
+    }
+}
+
 /// Reports each bullet's pass at most once.
 #[derive(Default)]
 pub struct FlybyTracker {
@@ -292,6 +399,10 @@ impl FlybyTracker {
             self.heard.insert(bullet.ptr, (now_s, bullet.prev));
             let speed_mps = length / dt.max(0.004) as f32;
             let supersonic = speed_mps >= speed_of_sound;
+            // The mixer has no whoosh past this range, so report nothing.
+            if !supersonic && miss_m > WHOOSH_RANGE_M {
+                continue;
+            }
             // The mixer picks crack or whoosh by speed, so keep it on the decided side.
             let mixed = if supersonic {
                 speed_mps.max(speed_of_sound + 1.0)
@@ -318,6 +429,8 @@ pub struct World {
     bullets_ok: bool,
     pub npc: NpcShotTracker,
     pub flybys: FlybyTracker,
+    pub impacts: ImpactTracker,
+    pub impact_gate: ImpactGate,
     pub logged_npc: u32,
     pub logged_bullets: u32,
 }
@@ -350,6 +463,8 @@ impl World {
     pub fn reset(&mut self) {
         self.npc = NpcShotTracker::default();
         self.flybys = FlybyTracker::default();
+        self.impacts = ImpactTracker::default();
+        self.impact_gate = ImpactGate::default();
     }
 
     /// Handles of the live peds. Call on the script thread only.

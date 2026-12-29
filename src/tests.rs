@@ -1646,8 +1646,8 @@ fn close_shots_duck_the_mix_and_recover() {
     let floor = |c: &[f32]| c.iter().copied().fold(1.0, f32::min);
     let recovered = |c: &[f32]| c.iter().rposition(|&g| g < 0.999).unwrap();
     for curve in [&out, &inside] {
-        assert!((0.40..=0.63).contains(&floor(curve)), "{}", floor(curve));
-        assert!((140..=360).contains(&recovered(curve)), "{}", recovered(curve));
+        assert!((0.54..=0.69).contains(&floor(curve)), "{}", floor(curve));
+        assert!((140..=270).contains(&recovered(curve)), "{}", recovered(curve));
     }
     assert!(floor(&inside) < floor(&out));
     assert!(recovered(&inside) > recovered(&out));
@@ -1655,6 +1655,23 @@ fn close_shots_duck_the_mix_and_recover() {
     assert!(off.iter().all(|&g| g == 1.0));
     let far = duck_curve(&cfg, shot_at(Vec3::new(0.0, 100.0, 0.0)), &outdoor());
     assert!(far.iter().all(|&g| g == 1.0));
+}
+
+#[test]
+fn ducking_glides_in_over_the_attack_then_recovers() {
+    use crate::ducking::DuckEnvelope;
+    use crate::dsp::filters::db;
+    for (indoor, dip_db, end_ms) in [(false, 3.5, 175), (true, 4.8, 255)] {
+        let mut envelope = DuckEnvelope::default();
+        envelope.hit(0, 1.0, indoor, 0.7);
+        let curve: Vec<f32> = (0..=300).map(|ms| envelope.gain_at(ms * 48)).collect();
+        assert!(curve[0] > 0.999, "{}", curve[0]);
+        assert!((curve[15] - db(-dip_db)).abs() < 1e-3, "{}", curve[15]);
+        assert!(curve[..=15].windows(2).all(|w| w[1] <= w[0]));
+        assert!(curve[15..].windows(2).all(|w| w[1] >= w[0]));
+        assert!(curve.windows(2).all(|w| (w[1] - w[0]).abs() < 0.05));
+        assert!(curve[end_ms - 20] < 0.999 && curve[end_ms] == 1.0);
+    }
 }
 
 #[test]
@@ -1684,10 +1701,10 @@ fn apu_tap_is_safe_and_scales_in_place() {
     let mut silent = [0.0_f32; 32];
     run(0.4, &mut silent, 1);
     assert_eq!(silent, [0.0; 32]);
-    // Deep ducking dulls alternating samples beyond the gain alone.
+    // Deep ducking scales the top end by the gain alone.
     let mut hiss: [f32; 64] = std::array::from_fn(|i| if i % 2 == 0 { 1.0 } else { -1.0 });
     run(0.4, &mut hiss, 1);
-    assert!(hiss[63].abs() < 0.3);
+    assert!((hiss[63] + 0.4).abs() < 1e-6);
     let mut wide = [1.0_f32; 24];
     run(0.5, &mut wide, 12);
     assert_eq!(wide, [0.5; 24]);
@@ -1850,5 +1867,223 @@ fn recorded_action_is_optional_and_overrides_the_synth() {
     let mut out = Vec::new();
     add_action(&mut out, Some(&[0.5; 8]), WeaponClass::Rifle, false, 1.0, 1.0);
     assert_eq!(out.len(), 1_008 + 8);
-    assert!(out[..1_008].iter().all(|&x| x == 0.0) && out[1_008..].iter().all(|&x| x == 0.5));
+    assert!(out[..1_008].iter().all(|&x| x == 0.0) && out[1_008..].iter().all(|&x| x == 0.25));
+}
+
+fn impact_at(material: u8) -> ImpactEvent {
+    ImpactEvent {
+        pos: Vec3::new(0.0, 5.0, 0.0),
+        material,
+        speed_mps: 600.0,
+        cabin_seal: 0.0,
+        time_scale: 1.0,
+    }
+}
+
+fn drain_engine(engine: &mut DspEngine) -> Vec<f32> {
+    let mut all = Vec::new();
+    let mut block = [0.0; 512];
+    for _ in 0..2_000 {
+        if !engine.is_active() {
+            break;
+        }
+        engine.render(&mut block);
+        all.extend_from_slice(&block);
+    }
+    all
+}
+
+fn render_impact(cfg: &BgsConfig, impact: ImpactEvent) -> Vec<f32> {
+    let mut engine = DspEngine::default();
+    engine.trigger_impact(cfg, &impact, &Listener::default());
+    drain_engine(&mut engine)
+}
+
+fn power(x: &[f32]) -> f32 {
+    x.iter().map(|x| x * x).sum()
+}
+
+#[test]
+fn impact_metal_rings_and_dirt_thuds() {
+    use crate::dsp::filters::Rng;
+    use crate::dsp::shape::{impact, ricochet_chance};
+    assert!(ricochet_chance(3) > ricochet_chance(0) && ricochet_chance(0) > ricochet_chance(4));
+    assert!([2, 5, 7].iter().all(|&m| ricochet_chance(m) == 0.0));
+    let metal = impact(3, true, &mut Rng(7));
+    let dirt = impact(7, false, &mut Rng(7));
+    // Sample-to-sample change relative to level is a proxy for brightness.
+    let bright = |x: &[f32]| {
+        x.windows(2).map(|w| (w[1] - w[0]).powi(2)).sum::<f32>() / power(x)
+    };
+    assert!(bright(&metal) > 4.0 * bright(&dirt), "{} {}", bright(&metal), bright(&dirt));
+    assert!(metal.len() >= 5_760 && dirt.len() <= 1_200);
+    // The whine is still sounding long after the snap.
+    assert!(power(&metal[2_400..]) > 0.05);
+    for material in 0..=255 {
+        let x = impact(material, true, &mut Rng(u32::from(material) + 1));
+        assert!(x.iter().all(|v| v.is_finite() && v.abs() < 2.0), "{material}");
+    }
+}
+
+#[test]
+fn impact_setting_seal_slow_motion_and_hostile_input() {
+    let cfg = BgsConfig::default();
+    let open = render_impact(&cfg, impact_at(7));
+    assert!(power(&open) > 0.0 && open.iter().all(|x| x.is_finite() && x.abs() <= 1.0));
+
+    let mut off = cfg.clone();
+    off.set(Param::Impacts, 0.0);
+    let mut engine = DspEngine::default();
+    engine.trigger_impact(&off, &impact_at(3), &Listener::default());
+    assert!(!engine.is_active());
+
+    let sealed = render_impact(&cfg, ImpactEvent { cabin_seal: 1.0, ..impact_at(7) });
+    assert!(power(&sealed) < 0.5 * power(&open));
+    let slow = render_impact(&cfg, ImpactEvent { time_scale: 0.5, ..impact_at(7) });
+    assert!(slow.len() > open.len() && power(&slow) > 1.5 * power(&open));
+
+    for bad in [
+        ImpactEvent { pos: Vec3::new(f32::NAN, 0.0, 0.0), ..impact_at(3) },
+        ImpactEvent { pos: Vec3::new(0.0, 41.0, 0.0), ..impact_at(3) },
+    ] {
+        assert!(render_impact(&cfg, bad).is_empty());
+    }
+    let odd = ImpactEvent {
+        speed_mps: f32::INFINITY,
+        cabin_seal: f32::NAN,
+        time_scale: f32::NAN,
+        ..impact_at(200)
+    };
+    assert!(render_impact(&cfg, odd).iter().all(|x| x.is_finite()));
+}
+
+#[test]
+fn impact_from_vanished_bullets_is_deduped_and_capped() {
+    let at = |ptr, x: f32| bullet(ptr, [x, -5.0, 0.0], [x, 5.0, 0.0]);
+    let mut t = ImpactTracker::default();
+    let dt = 1.0 / 60.0;
+    let ears = Vec3::default();
+    let flying = [at(1, 2.0), at(2, 2.1), at(3, 100.0)];
+    assert!(t.update(&flying, ears, dt, 0.0).is_empty());
+    assert!(t.update(&flying, ears, dt, 0.016).is_empty());
+    // Two pellets 10 cm apart make one impact; the distant one is ignored.
+    let out = t.update(&[], ears, dt, 0.033);
+    assert_eq!(out.len(), 1);
+    let (from, to) = out[0].ray().unwrap();
+    assert_eq!((from.y, to.y), (-5.0, 15.0));
+    assert!(t.update(&[], ears, dt, 0.05).is_empty());
+
+    let many: Vec<Bullet> = (0..12).map(|i| at(10 + i, i as f32)).collect();
+    t.update(&many, ears, dt, 1.0);
+    assert_eq!(t.update(&[], ears, dt, 1.016).len(), MAX_IMPACTS_PER_TICK);
+
+    // A reused address counts as an impact of the old bullet.
+    t.update(&[at(1, 3.0)], ears, dt, 2.0);
+    assert_eq!(t.update(&[at(1, 200.0)], ears, dt, 2.016).len(), 1);
+
+    let mut gate = ImpactGate::default();
+    assert!(gate.poll(true, 0.0));
+    assert!(!gate.poll(true, 0.1));
+    assert!(!gate.poll(false, 0.2));
+    gate.pool_fired(0.3);
+    assert!(!gate.poll(true, 0.32));
+}
+
+#[test]
+fn ducking_recovers_smoothly_after_the_audio_ends() {
+    let mut cfg = BgsConfig::default();
+    cfg.set(Param::Reverb, 0.0);
+    cfg.set(Param::Tail, 0.0);
+    let mut engine = DspEngine::default();
+    engine.set_master(&cfg);
+    engine.trigger_shot(
+        bank().pack(weapons::resolve(PISTOL).pack_key).expect("pack"),
+        &cfg,
+        &ShotEvent { mine: true, ..shot_at(Vec3::default()) },
+        &Listener::default(),
+        &outdoor(),
+    );
+    let mut block = [0.0; 512];
+    let (mut last, mut lowest) = (1.0_f32, 1.0_f32);
+    for _ in 0..2_000 {
+        if !engine.is_active() {
+            break;
+        }
+        engine.render(&mut block);
+        let gain = engine.duck_gain();
+        assert!(gain - last < 0.08, "jumped from {last} to {gain}");
+        last = gain;
+        lowest = lowest.min(gain);
+    }
+    assert!(lowest < 0.9 && !engine.is_active() && (last - 1.0).abs() < 1e-3, "{lowest} {last}");
+
+    let mut envelope = crate::ducking::DuckEnvelope::default();
+    envelope.hit(0, 1.0, false, 0.7);
+    assert!(envelope.is_active());
+    envelope.gain_at(48_000);
+    assert!(!envelope.is_active());
+}
+
+#[test]
+fn flyby_subsonic_past_whoosh_range_is_rejected() {
+    let ear = Ear { player: Vec3::new(0.0, -50.0, 0.0), ..Ear::default() };
+    let mut t = FlybyTracker::default();
+    let slow = bullet(1, [20.0, -1.0, 0.0], [20.0, 1.0, 0.0]);
+    let fast = bullet(2, [20.0, -8.0, 0.0], [20.0, 8.0, 0.0]);
+    let out = t.update(&[slow, fast], &ear, 1.0 / 60.0, 0.0, 343.0);
+    assert_eq!(out.len(), 1);
+    assert!(out[0].supersonic);
+}
+
+#[test]
+fn cabin_boom_does_not_inflate_exterior_sound() {
+    let mut cfg = BgsConfig::default();
+    cfg.set(Param::Tail, 0.0);
+    cfg.set(Param::Distant, 0.0);
+    // Late reverb energy, well past the direct blast and its slaps.
+    let late = |seal: f32| {
+        let mut engine = DspEngine::default();
+        engine.trigger_shot(
+            bank().pack(weapons::resolve(PISTOL).pack_key).expect("pack"),
+            &cfg,
+            &ShotEvent { mine: true, cabin_seal: seal, ..shot_at(Vec3::default()) },
+            &Listener::default(),
+            &solve(&room(4.0), 1),
+        );
+        let out = drain_engine(&mut engine);
+        power(&out[out.len().min(48_000)..])
+    };
+    let (open, cabin) = (late(0.0), late(1.0));
+    assert!(open > 0.0 && cabin < open, "{open} {cabin}");
+}
+
+#[test]
+fn listed_firearms_need_no_native_confirmation() {
+    for hash in [PISTOL, 0x298D_4E30] {
+        for armed in [None, Some(false), Some(true)] {
+            assert!(weapons::is_firearm(hash, armed, false), "0x{hash:08X} {armed:?}");
+        }
+    }
+}
+
+#[test]
+fn throwables_melee_and_fists_are_not_firearms() {
+    for hash in [0x5595_784F, 0xDEAD_BEEF] {
+        assert!(!weapons::is_firearm(hash, Some(false), false));
+        assert!(!weapons::is_firearm(hash, None, false));
+    }
+    assert!(!weapons::is_firearm(0, Some(true), true));
+}
+
+#[test]
+fn unlisted_weapons_play_when_confirmed_or_overridden() {
+    assert!(weapons::is_firearm(0xDEAD_BEEF, Some(true), false));
+    assert!(weapons::is_firearm(0xDEAD_BEEF, Some(false), true));
+}
+
+#[test]
+fn player_muting_needs_a_firearm_but_npc_muting_does_not() {
+    assert_eq!(gate_player(Verdict::MutePlayer, false), Verdict::Forward);
+    assert_eq!(gate_player(Verdict::MutePlayer, true), Verdict::MutePlayer);
+    assert_eq!(gate_player(Verdict::MuteNpc, false), Verdict::MuteNpc);
 }

@@ -88,6 +88,12 @@ pub(crate) fn velvet(input: &[f32], dur_s: f32, diffusion: f32, seed: u32) -> Ve
     out
 }
 
+/// Level trim for very close walls, whose dense early copies comb-filter the blast. `path_m`
+/// is shooter -> wall -> listener, so a wall 4 m away is about 8 m of path.
+pub(crate) fn close_wall_damping(path_m: f32) -> f32 {
+    0.55 + 0.45 * smoothstep((path_m - 2.0) / 6.0)
+}
+
 /// Reflection air/bounce cutoff.
 pub(crate) fn echo_cutoff_hz(path_m: f32, bounce: u8, muffle: f32) -> f32 {
     let loss = (2.0 * (path_m.max(0.0) / 42.0).powf(1.25) + f32::from(bounce)) * muffle;

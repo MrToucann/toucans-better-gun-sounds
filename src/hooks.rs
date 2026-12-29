@@ -65,6 +65,8 @@ static ORIGINAL: AtomicUsize = AtomicUsize::new(0);
 static META: AtomicUsize = AtomicUsize::new(0);
 static ACTIVE: AtomicBool = AtomicBool::new(false);
 static NPC_ENABLED: AtomicBool = AtomicBool::new(false);
+/// The player holds a firearm.
+static PLAYER_ENABLED: AtomicBool = AtomicBool::new(false);
 static PLAYER_MUTED: AtomicU64 = AtomicU64::new(0);
 static NPC_MUTED: AtomicU64 = AtomicU64::new(0);
 /// Every call into the detour, and those carrying the 0x9 sound-reference tag.
@@ -82,8 +84,9 @@ fn now_ms() -> u64 {
 }
 
 /// Muting is on only while the mod can actually play the replacement.
-pub fn set_gates(active: bool, npc_shots: bool) {
+pub fn set_gates(active: bool, player_gun: bool, npc_shots: bool) {
     ACTIVE.store(active, Ordering::Release);
+    PLAYER_ENABLED.store(player_gun, Ordering::Release);
     NPC_ENABLED.store(npc_shots, Ordering::Release);
 }
 
@@ -144,7 +147,16 @@ fn decide(sound_ref: u64) -> Verdict {
             && now_ms().saturating_sub(last_npc) <= NPC_RECENT_MS,
         depth: DEPTH.with(Cell::get),
     };
-    classify(sound_ref, gates, || category_of(sound_ref))
+    let verdict = classify(sound_ref, gates, || category_of(sound_ref));
+    gate_player(verdict, PLAYER_ENABLED.load(Ordering::Acquire))
+}
+
+/// Forwards the player's sounds while no firearm is held; NPC muting is unaffected.
+pub fn gate_player(verdict: Verdict, player_gun: bool) -> Verdict {
+    match verdict {
+        Verdict::MutePlayer if !player_gun => Verdict::Forward,
+        other => other,
+    }
 }
 
 unsafe extern "win64" fn mute_detour(
@@ -222,7 +234,7 @@ pub fn install(host: Host) -> bool {
 }
 
 pub fn remove(host: Host) {
-    set_gates(false, false);
+    set_gates(false, false, false);
     if ORIGINAL.load(Ordering::Acquire) != 0 {
         // SAFETY: gates are closed, so the detour only forwards while it is being removed.
         unsafe { host.hooks().remove_detour(host.title_base() + MUTE_HOOK_RVA) };

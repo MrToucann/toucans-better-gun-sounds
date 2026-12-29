@@ -145,7 +145,14 @@ pub fn lookup(hash: u32) -> Option<&'static WeaponInfo> {
     WEAPONS.iter().find(|w| w.weapon_hash == hash)
 }
 
-/// Unknown hashes sound like the fallback pistol.
+/// Whether a "shooting" ped holds a gun: a listed or user-overridden weapon,
+/// or one the game reports as a firearm. Throwables and melee are neither.
+pub fn is_firearm(weapon_hash: u32, armed_with_gun: Option<bool>, has_custom_override: bool) -> bool {
+    weapon_hash != 0
+        && (lookup(weapon_hash).is_some() || has_custom_override || armed_with_gun.unwrap_or(false))
+}
+
+/// Unknown firearms sound like the fallback pistol.
 pub fn resolve(hash: u32) -> &'static WeaponInfo {
     lookup(hash).unwrap_or(&FALLBACK)
 }

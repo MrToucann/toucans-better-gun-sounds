@@ -29,6 +29,8 @@ pub(crate) fn cat_tail_scale(class: WeaponClass) -> f32 {
 pub const MAX_VOICES: usize = 96;
 /// BGS's voice gain ahead of the limiter (`0x1800532ab`).
 const OG_VOICE_GAIN: f32 = 0.6;
+/// Headroom for the `Enhanced` master, so small rooms do not blast past `OG`.
+const ENHANCED_VOICE_GAIN: f32 = 0.78;
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Listener {
@@ -117,6 +119,20 @@ pub struct BulletEvent {
     pub speed_mps: f32,
 }
 
+/// Farthest audible impact.
+const IMPACT_MAX_M: f32 = 40.0;
+
+/// A bullet striking a surface.
+#[derive(Clone, Copy, Debug)]
+pub struct ImpactEvent {
+    pub pos: Vec3,
+    /// Row of [`acoustics::MATERIALS`].
+    pub material: u8,
+    pub speed_mps: f32,
+    pub cabin_seal: f32,
+    pub time_scale: f32,
+}
+
 struct Voice {
     start: u64,
     source: Source,
@@ -190,7 +206,7 @@ impl Default for DspEngine {
 
 impl DspEngine {
     pub fn is_active(&self) -> bool {
-        !self.voices.is_empty() || !self.wet.is_empty()
+        !self.voices.is_empty() || !self.wet.is_empty() || self.duck.is_active()
     }
 
     pub fn voice_count(&self) -> usize {
@@ -359,9 +375,13 @@ impl DspEngine {
         let voice_scale = if shot.suppressed { p(Param::SuppressedVolume) } else { 1.0 };
         let level = gain * wall_gain * voice_scale * cabin_gain;
         direct.iter_mut().for_each(|x| *x *= level);
-        if seal > 0.0 && shot.mine {
+        // What leaks out to walls and reverb: the shot before the cabin colors it.
+        let exterior = (seal > 0.0 && shot.mine).then(|| {
+            let leak = 1.0 - 0.35 * seal;
+            let outside: Vec<f32> = direct.iter().map(|x| x * leak).collect();
             cabin_boom(&mut direct, seal);
-        }
+            outside
+        });
         // Loud and close: full within 4 m, gone by 30 m.
         let proximity = if shot.mine { 1.0 } else { (1.0 - (dist - 4.0) / 26.0).clamp(0.0, 1.0) };
         let loudness = proximity
@@ -371,18 +391,19 @@ impl DspEngine {
         let at = self.clock.saturating_add(delay as u64);
         self.duck.hit(at, loudness, env.indoor, cfg.get(Param::MixDucking));
         self.push(delay, head.render(&direct), BLAST);
+        let exterior = exterior.unwrap_or(direct);
 
-        self.reflect(cfg, shot, listener, env, &direct, dist, delay);
+        self.reflect(cfg, shot, listener, env, &exterior, dist, delay);
 
         let reverb = p(Param::Reverb);
         if reverb > 0.0
             && let Some(key) =
                 IrKey::new(env, p(Param::ReverbLength), dist, cutoff, lateral, behind)
         {
-            // Openness-shaped send, capped at 3.2 indoors and 1.3 in the open.
+            // Openness-shaped send, capped at 2.0 indoors and 1.3 in the open.
             let t = smoothstep(sky);
-            let cap = 3.2 - 1.9 * t;
-            let energy = direct.iter().map(|x| x * x).sum::<f32>().sqrt();
+            let cap = 2.0 - 0.7 * t;
+            let energy = exterior.iter().map(|x| x * x).sum::<f32>().sqrt();
             self.add_reverb(key, delay, energy * reverb * 0.11 * cap * (1.0 - 0.8 * t));
         }
 
@@ -440,7 +461,7 @@ impl DspEngine {
 
         let echo = p(Param::Echo);
         let audible = env.mirrors.iter().enumerate().filter_map(|(index, mirror)| {
-            let gain = 0.2 * mirror.gain * echo;
+            let gain = 0.2 * mirror.gain * echo * space::close_wall_damping(mirror.dist_m);
             (!gain.is_nan() && gain > 1e-3).then_some((index, mirror, gain))
         });
         let mut filtered: Vec<(Vec<f32>, f32)> = audible
@@ -624,6 +645,45 @@ impl DspEngine {
         }
     }
 
+    /// Impact snap and, on hard surfaces, sometimes a ricochet.
+    pub fn trigger_impact(&mut self, cfg: &BgsConfig, impact: &ImpactEvent, listener: &Listener) {
+        let amount = cfg.get(Param::Impacts);
+        if !cfg.flag(Param::Enabled) || amount <= 0.0 {
+            return;
+        }
+        let dist = impact.pos.distance(listener.pos);
+        let yaw = listener.yaw_rad;
+        if !dist.is_finite() || !yaw.is_finite() || dist > IMPACT_MAX_M {
+            return;
+        }
+        self.set_master(cfg);
+        // Faster rounds hit harder; an unknown speed counts as a typical one.
+        let speed = if impact.speed_mps.is_finite() { impact.speed_mps } else { 400.0 };
+        let force = (speed / 400.0).clamp(0.6, 1.0);
+        let mut level = amount * force * acoustics::distance_gain(dist, IMPACT_MAX_M);
+        let mut cutoff = acoustics::air_absorption_cutoff_hz(dist, cfg.get(Param::MuffleDistance));
+        let seal = if cfg.flag(Param::VehicleAcoustics) && impact.cabin_seal > 0.1 {
+            impact.cabin_seal.min(1.0)
+        } else {
+            0.0
+        };
+        if seal > 0.0 {
+            cutoff *= (cutoff.min(CABIN_CUTOFF_HZ) / cutoff).powf(seal);
+            level *= db(CABIN_LOSS_DB * seal);
+        }
+        if level.is_nan() || level <= 1e-4 {
+            return;
+        }
+        let ricochet = self.rng.unit() < shape::ricochet_chance(impact.material);
+        let mut buf = shape::impact(impact.material, ricochet, &mut self.rng);
+        buf.resize(buf.len() + 480, 0.0);
+        lowpass(&mut buf, cutoff);
+        buf.iter_mut().for_each(|x| *x *= level);
+        let buf = shape::stretch(buf, sanitize_time_scale(impact.time_scale));
+        let delay = acoustics::delay_samples_at(dist, cfg.get(Param::SpeedOfSound), 48_000);
+        self.push(delay, listener.head(impact.pos).render(&buf), TAIL);
+    }
+
     fn widen(&self, frame: [f32; 2]) -> [f32; 2] {
         let mid = 0.5 * (frame[0] + frame[1]);
         let side = 0.5 * (frame[0] - frame[1]) * self.width;
@@ -655,7 +715,7 @@ impl DspEngine {
     fn master_enhanced(&mut self, frame: [f32; 2]) -> [f32; 2] {
         let shelved = self.shelve(frame);
         let volume = self.volume_now;
-        let scaled = self.widen(shelved).map(|x| x * volume);
+        let scaled = self.widen(shelved).map(|x| x * volume * ENHANCED_VOICE_GAIN);
         self.limit_and_clip(scaled)
     }
 

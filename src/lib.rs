@@ -31,12 +31,12 @@ use acoustics::{
 };
 use assets::AssetBank;
 use config::{BgsConfig, Param};
-use dsp::{BulletEvent, DspEngine, Listener, ShotEvent};
+use dsp::{BulletEvent, DspEngine, ImpactEvent, Listener, ShotEvent};
 use feeder::{AudioCmd, Feeder};
 use hooks::ShotTrigger;
 use natives::Snapshot;
 use settings::{Requests, SettingsIds, Values};
-use world::{Ear, World};
+use world::{Bullet, Ear, World};
 
 /// Host-independent mod state.
 #[derive(Default)]
@@ -170,6 +170,12 @@ impl Core {
     }
 
     /// Sound pack entry for a weapon, honoring overrides.
+    /// [`weapons::is_firearm`] with the user's `overrides.ini` applied.
+    pub fn is_firearm(&self, weapon_hash: u32, armed_with_gun: Option<bool>) -> bool {
+        let custom = self.config.overrides.weapon_pack.contains_key(&weapon_hash);
+        weapons::is_firearm(weapon_hash, armed_with_gun, custom)
+    }
+
     pub fn pack_key(&self, weapon_hash: u32) -> &str {
         self.config
             .overrides
@@ -185,6 +191,19 @@ impl Core {
                 feeder.send(AudioCmd::Bullet {
                     config: self.config.clone(),
                     bullet: *bullet,
+                    listener: *listener,
+                });
+            }
+        }
+    }
+
+    pub fn on_impact(&mut self, impact: &ImpactEvent, listener: &Listener) {
+        match &mut self.sink {
+            Sink::Inline(engine) => engine.trigger_impact(&self.config, impact, listener),
+            Sink::Threaded(feeder) => {
+                feeder.send(AudioCmd::Impact {
+                    config: self.config.clone(),
+                    impact: *impact,
                     listener: *listener,
                 });
             }
@@ -370,7 +389,12 @@ impl BgsMod {
                 continue;
             }
             let weapon_hash = natives::weapon_hash(natives, ped);
-            if weapon_hash == 0 {
+            // Only unlisted weapons cost the extra native call.
+            let armed = weapons::lookup(weapon_hash)
+                .is_none()
+                .then(|| natives::is_armed_with_gun(natives, ped))
+                .flatten();
+            if !state.core.is_firearm(weapon_hash, armed) {
                 continue;
             }
             let shot = ShotEvent {
@@ -412,11 +436,18 @@ impl BgsMod {
     }
 
     /// Cracks and whooshes for bullets passing the camera this tick.
-    fn flybys(&self, state: &mut State, seen: &Snapshot, listener: &Listener, now: f64, dt: f64) {
+    fn flybys(
+        &self,
+        state: &mut State,
+        bullets: &[Bullet],
+        seen: &Snapshot,
+        listener: &Listener,
+        now: f64,
+        dt: f64,
+    ) {
         let ear = Ear { listener: listener.pos, player: seen.position, player_shooting: seen.shooting };
-        let bullets = state.world.bullets(self.host);
         let speed_of_sound = state.core.config.get(Param::SpeedOfSound);
-        for flyby in state.world.flybys.update(&bullets, &ear, dt, now, speed_of_sound) {
+        for flyby in state.world.flybys.update(bullets, &ear, dt, now, speed_of_sound) {
             state.core.on_bullet(&flyby.event, listener);
             if state.world.logged_bullets < 15 {
                 state.world.logged_bullets += 1;
@@ -426,6 +457,58 @@ impl BgsMod {
                 );
                 self.host.log(LogLevel::Info, &line);
             }
+        }
+    }
+
+    /// Snaps and ricochets: from vanished pool bullets, else from the game's impact test.
+    #[allow(clippy::too_many_arguments)]
+    fn impacts(
+        &self,
+        state: &mut State,
+        bullets: &[Bullet],
+        seen: &Snapshot,
+        listener: &Listener,
+        now: f64,
+        dt: f64,
+        budget: &mut u32,
+    ) {
+        // Tracked even when off, so re-enabling never replays stale bullets.
+        let candidates = state.world.impacts.update(bullets, listener.pos, dt, now);
+        if state.core.config.get(Param::Impacts) <= 0.0 {
+            return;
+        }
+        let natives = self.host.natives();
+        let probe = natives::NativeProbe { natives, ignore: seen.ped };
+        let event = ImpactEvent {
+            pos: listener.pos,
+            material: 0,
+            speed_mps: 400.0,
+            cabin_seal: state.cabin.seal(),
+            time_scale: self.time_scale(state, seen),
+        };
+        for candidate in &candidates {
+            let hit = candidate.ray().filter(|_| *budget > 0).and_then(|(from, to)| {
+                *budget -= 1;
+                probe.impact(from, to)
+            });
+            let (pos, material) = hit.map_or((candidate.cur, 0), |h| (h.point, h.material));
+            let impact = ImpactEvent { pos, material, speed_mps: candidate.speed_mps, ..event };
+            state.core.on_impact(&impact, listener);
+        }
+        if !candidates.is_empty() {
+            state.world.impact_gate.pool_fired(now);
+        }
+        // Polled every tick, so the gate sees each edge.
+        let hit = natives::bullet_impact_near(natives, listener.pos, 12.0);
+        if state.world.impact_gate.poll(hit, now) {
+            // The test gives no position: place it a few metres ahead at foot level.
+            let (sin, cos) = listener.yaw_rad.sin_cos();
+            let pos = Vec3::new(
+                listener.pos.x - 6.0 * sin,
+                listener.pos.y + 6.0 * cos,
+                seen.position.z - 0.5,
+            );
+            state.core.on_impact(&ImpactEvent { pos, ..event }, listener);
         }
     }
 
@@ -450,29 +533,48 @@ impl BgsMod {
         let mut npc_budget = NPC_SYNC_MISSES_PER_TICK;
         self.npc_shots(state, &seen, &listener, now, &mut npc_budget);
         let mut budget = MAX_SYNC_MISSES_PER_TICK - (NPC_SYNC_MISSES_PER_TICK - npc_budget);
-        self.flybys(state, &seen, &listener, now, dt);
+        let bullets = state.world.bullets(self.host);
+        self.flybys(state, &bullets, &seen, &listener, now, dt);
+        // The player's own gunshot gets first claim on the rays.
+        self.player_shot(state, &seen, &listener, now, &mut budget);
+        self.impacts(state, &bullets, &seen, &listener, now, dt, &mut budget);
+    }
+
+    fn player_shot(
+        &self,
+        state: &mut State,
+        seen: &Snapshot,
+        listener: &Listener,
+        now: f64,
+        budget: &mut u32,
+    ) {
+        let natives = self.host.natives();
         let before = state.trigger.seen_muted();
         let muted = hooks::player_muted();
         let Some(src) = state.trigger.update(now, seen.shooting, muted) else {
             return;
         };
+        // Thrown and swung items raise the shooting flag too.
+        if !state.core.is_firearm(seen.weapon_hash, seen.armed_with_gun) {
+            return;
+        }
         let shot = ShotEvent {
             weapon_hash: seen.weapon_hash,
             shooter: muzzle_of(seen.position),
             mine: true,
             suppressed: seen.suppressed,
             underwater: seen.underwater,
-            time_scale: self.time_scale(state, &seen),
+            time_scale: self.time_scale(state, seen),
             cabin_seal: state.cabin.seal(),
         };
         let mut probe = natives::NativeProbe { natives, ignore: seen.ped };
         let played = state.core.on_shot_budgeted(
             &shot,
-            &listener,
+            listener,
             seen.interior,
             now,
             &mut probe,
-            &mut budget,
+            budget,
         );
         if let Some(indoor) = played
             && state.weapon_shots_logged < 5
@@ -536,7 +638,11 @@ impl NativeMod for BgsMod {
             && matches!(state.core.sink, Sink::Threaded(_)))
         .then(|| self.look(state))
         .flatten();
-        hooks::set_gates(seen.is_some(), state.core.config.flag(Param::NpcShots));
+        // The base game keeps its own sounds for anything that is not a gun.
+        let player_gun = seen
+            .as_ref()
+            .is_some_and(|s| state.core.is_firearm(s.weapon_hash, s.armed_with_gun));
+        hooks::set_gates(seen.is_some(), player_gun, state.core.config.flag(Param::NpcShots));
         if let Some(seen) = seen {
             self.play(state, seen, dt);
         } else if !player_ready || !enabled {

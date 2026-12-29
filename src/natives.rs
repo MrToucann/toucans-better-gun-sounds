@@ -35,6 +35,11 @@ const IS_THIS_MODEL_A_QUADBIKE: u64 = 0xEAFC_EB0E_8164_EABF;
 const IS_VEHICLE_WINDOW_INTACT: u64 = 0xC1FA_4ED3_F186_EF59;
 const GET_VEHICLE_DOOR_ANGLE_RATIO: u64 = 0x098A_5D55_219F_EBD4;
 
+const HAS_BULLET_IMPACTED_IN_AREA: u64 = 0x30BE_E7EB_3EAC_1A43;
+const IS_PED_ARMED: u64 = 0xF5C1_568E_3496_F097;
+/// `IS_PED_ARMED` type flags: 1 melee, 2 explosives and throwables, 4 firearms.
+const ARMED_FIREARM: u64 = 4;
+
 const CABIN_POLL_S: f64 = 0.25;
 
 /// How closed a cabin is: 0 in open air, 1 with roof, glass and doors all shut.
@@ -80,6 +85,7 @@ fn cabin_seal_of(natives: Natives, ped: [u64; 2]) -> f32 {
     .into_iter()
     .any(|hash| flag(natives, hash, &[u64::from(model)]));
     let args = |i: u64| [veh[0], veh[1], i];
+    // Two arguments, `(vehicle, checkRoofExtras)`: the 2-cell handle and one flag cell.
     let convertible = flag(natives, IS_VEHICLE_A_CONVERTIBLE, &args(0));
     let roof_state = if convertible {
         call::<1>(natives, GET_CONVERTIBLE_ROOF_STATE, &veh).map_or(0, |r| r[0] as u32 as i32)
@@ -125,7 +131,8 @@ impl CabinPoll {
     }
 }
 
-pub const ALL: [(&str, u64); 26] = [
+pub const ALL: [(&str, u64); 28] = [
+    ("IS_PED_ARMED", IS_PED_ARMED),
     ("_GET_SCRIPT_TIME_SCALE", GET_SCRIPT_TIME_SCALE),
     ("GET_ENTITY_MODEL", GET_ENTITY_MODEL),
     ("DOES_VEHICLE_HAVE_ROOF", DOES_VEHICLE_HAVE_ROOF),
@@ -137,6 +144,7 @@ pub const ALL: [(&str, u64); 26] = [
     ("IS_THIS_MODEL_A_QUADBIKE", IS_THIS_MODEL_A_QUADBIKE),
     ("IS_VEHICLE_WINDOW_INTACT", IS_VEHICLE_WINDOW_INTACT),
     ("GET_VEHICLE_DOOR_ANGLE_RATIO", GET_VEHICLE_DOOR_ANGLE_RATIO),
+    ("HAS_BULLET_IMPACTED_IN_AREA", HAS_BULLET_IMPACTED_IN_AREA),
     ("PLAYER_PED_ID", PLAYER_PED_ID),
     ("GET_ENTITY_COORDS", GET_ENTITY_COORDS),
     ("GET_ENTITY_HEADING", GET_ENTITY_HEADING),
@@ -162,6 +170,8 @@ pub struct Snapshot {
     pub yaw_rad: f32,
     pub position: Vec3,
     pub weapon_hash: u32,
+    /// The game's own firearm test; None without the native.
+    pub armed_with_gun: Option<bool>,
     pub shooting: bool,
     pub suppressed: bool,
     pub underwater: bool,
@@ -231,14 +241,27 @@ pub fn interior(natives: Natives, ped: [u64; 2]) -> i32 {
     call::<1>(natives, GET_INTERIOR_FROM_ENTITY, &ped).map_or(0, |r| r[0] as u32 as i32)
 }
 
+/// Whether any bullet struck within `radius` of `center`; false without the native.
+pub fn bullet_impact_near(natives: Natives, center: Vec3, radius: f32) -> bool {
+    let cell = |v: f32| u64::from(v.to_bits());
+    let args = [cell(center.x), cell(center.y), cell(center.z), cell(radius)];
+    args[..3].iter().all(|&a| f32::from_bits(a as u32).is_finite())
+        && flag(natives, HAS_BULLET_IMPACTED_IN_AREA, &args)
+}
+
 /// Zero while unarmed.
 pub fn weapon_hash(natives: Natives, ped: [u64; 2]) -> u32 {
     let mut weapon = 0_u64;
     let out = std::ptr::from_mut(&mut weapon) as u64;
-    let armed = call::<1>(natives, GET_CURRENT_PED_WEAPON, &[ped[0], ped[1], out, 0, 0])
+    let armed = call::<1>(natives, GET_CURRENT_PED_WEAPON, &[ped[0], ped[1], out, 0])
         .is_some_and(|r| r[0] & 0xFF != 0);
     // SAFETY: the native wrote through `out`; read it back after the call.
     if armed { (unsafe { std::ptr::read_volatile(&raw const weapon) }) as u32 } else { 0 }
+}
+
+/// Whether the equipped weapon is a firearm; None without the native.
+pub fn is_armed_with_gun(natives: Natives, ped: [u64; 2]) -> Option<bool> {
+    call::<1>(natives, IS_PED_ARMED, &[ped[0], ped[1], ARMED_FIREARM]).map(|r| r[0] & 0xFF != 0)
 }
 
 /// None while there is no player ped or position.
@@ -260,6 +283,7 @@ pub fn snapshot(natives: Natives) -> Option<Snapshot> {
         yaw_rad: yaw_deg.filter(|y| y.is_finite()).unwrap_or(0.0).to_radians(),
         position,
         weapon_hash: weapon_hash(natives, ped),
+        armed_with_gun: is_armed_with_gun(natives, ped),
         shooting: is_shooting(natives, ped),
         suppressed: is_silenced(natives, ped),
         underwater: truthy(natives, IS_PED_SWIMMING_UNDER_WATER, ped),
@@ -276,6 +300,8 @@ struct Cell([u64; 2]);
 
 /// World, objects and glass. No vehicles, so the player's own car is not a wall.
 const SOLID: u64 = 1 | 16 | 64;
+/// Bullets also strike vehicles.
+const IMPACTABLE: u64 = SOLID | 2;
 
 /// A Fibonacci ray sphere around the shooter plus one shooter-to-listener ray.
 pub struct NativeProbe {
@@ -285,9 +311,9 @@ pub struct NativeProbe {
 
 impl NativeProbe {
     /// `Some(None)` for a miss; `None` when the game gave no answer.
-    fn ray(&self, from: Vec3, to: Vec3) -> Option<Option<RayHit>> {
+    fn ray(&self, from: Vec3, to: Vec3, flags: u64) -> Option<Option<RayHit>> {
         let ([a, b], [c, d]) = (pack_vec(from), pack_vec(to));
-        let args = [a, b, c, d, SOLID, self.ignore[0], self.ignore[1], 0];
+        let args = [a, b, c, d, flags, self.ignore[0], self.ignore[1], 0];
         let handle = call::<1>(self.natives, START_SYNC_LOS_PROBE, &args)?[0] & 0xFFFF_FFFF;
         if handle == 0 {
             return None;
@@ -317,19 +343,26 @@ impl NativeProbe {
     }
 }
 
+impl NativeProbe {
+    /// What a bullet travelling `from` to `to` struck; None for a miss or no answer.
+    pub fn impact(&self, from: Vec3, to: Vec3) -> Option<RayHit> {
+        self.ray(from, to, IMPACTABLE).flatten()
+    }
+}
+
 impl RayProbe for NativeProbe {
     fn probe(&mut self, shooter: Vec3, listener: Vec3, ray_count: u32) -> RayScene {
         // `shooter` is already at muzzle height.
         let rays = (0..ray_count)
             .filter_map(|i| {
                 let dir = fibonacci_dir(i, ray_count);
-                let hit = self.ray(shooter, shooter + dir.scale(MAX_RAY_M))?;
+                let hit = self.ray(shooter, shooter + dir.scale(MAX_RAY_M), SOLID)?;
                 Some(Ray { dir, hit })
             })
             .collect();
         let blocked = shooter.distance(listener) > 1.0
             && self
-                .ray(shooter, listener)
+                .ray(shooter, listener, SOLID)
                 .flatten()
                 .is_some_and(|hit| hit.point.distance(listener) > 1.0);
         RayScene { origin: shooter, rays, blocked }

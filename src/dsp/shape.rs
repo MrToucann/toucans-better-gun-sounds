@@ -3,7 +3,7 @@
 use std::f64::consts::TAU;
 use std::sync::LazyLock;
 
-use super::filters::{FS, Lp2, Rng, db, high_shelf, lp_a, peaking, smoothstep};
+use super::filters::{FS, Lp2, OnePole, Rng, db, high_shelf, lp_a, peaking, smoothstep, lowpass};
 use crate::weapons::WeaponClass;
 
 pub(crate) struct BodyParams {
@@ -91,11 +91,22 @@ pub(crate) fn add_action(
 ) {
     let (onset, gap, unlock, ret, level) = action_of(class);
     let start = (onset / time_scale * FS) as usize;
-    // Without a blast to mask it, the action is the more tactile.
-    let gain = amount * if suppressed { 1.6 } else { 1.0 };
+    // Without a blast to mask it, the action is the more tactile. Loud automatics get half the
+    // level and less ring, or it stacks into a metallic ping in small rooms.
+    let loud_auto = !suppressed
+        && matches!(class, WeaponClass::Rifle | WeaponClass::Smg | WeaponClass::Lmg);
+    let gain = amount
+        * if suppressed {
+            1.6
+        } else if loud_auto {
+            0.5
+        } else {
+            1.0
+        };
+    let ring = if loud_auto { 0.6 } else { 1.0 };
     let clip = match recorded {
         Some(clip) => stretch(clip.to_vec(), time_scale).into_iter().map(|x| x * gain).collect(),
-        None => stretch(click_clack(gap, unlock, ret), time_scale)
+        None => stretch(click_clack(gap, unlock, ret, ring), time_scale)
             .into_iter()
             .map(|x| x * gain * level)
             .collect::<Vec<f32>>(),
@@ -107,7 +118,7 @@ pub(crate) fn add_action(
 }
 
 /// Two ringing metallic taps. Its own noise seed leaves the engine's jitter sequence alone.
-fn click_clack(gap: f32, unlock: f32, ret: f32) -> Vec<f32> {
+fn click_clack(gap: f32, unlock: f32, ret: f32, ring_level: f32) -> Vec<f32> {
     let mut rng = Rng(0x51DE_B017);
     let mut out = vec![0.0_f32; ((gap + 0.02) * FS) as usize];
     for (at, hz, level) in [(0.0, unlock, 0.7), (gap, ret, 1.0)] {
@@ -118,7 +129,7 @@ fn click_clack(gap: f32, unlock: f32, ret: f32) -> Vec<f32> {
             let w = std::f32::consts::TAU * hz * t;
             let low = lo.run(rng.noise(), a_hi);
             let band = low - floor.run(low, a_lo);
-            let ring = 0.5 * w.sin() + 0.3 * (w * 1.73).sin();
+            let ring = ring_level * (0.5 * w.sin() + 0.3 * (w * 1.73).sin());
             *x += (ring + 1.5 * band) * (-t / 0.0028).exp() * (t / 0.0003).min(1.0) * level;
         }
     }
@@ -297,6 +308,87 @@ pub(crate) fn dry_shot(clip: &[f32], class: WeaponClass, s: &Shaping, rng: &mut 
     }
     if s.warmth > 0.0 {
         warmth(&mut out, s.warmth);
+    }
+    out
+}
+
+/// How often a strike on this material row throws a ricochet; soft surfaces never do.
+pub(crate) fn ricochet_chance(material: u8) -> f32 {
+    match material {
+        3 => 0.65,
+        4 => 0.10,
+        2 | 5 | 7 => 0.0,
+        _ => 0.35,
+    }
+}
+
+/// One bullet strike at 1 m: an 8-25 ms band-passed snap, glass tinkle or soft thud, and
+/// optionally a falling, fluttering ricochet whine.
+pub(crate) fn impact(material: u8, ricochet: bool, rng: &mut Rng) -> Vec<f32> {
+    // (seconds, band centre Hz, level, low thud level)
+    let (seconds, centre, level, thud) = match material {
+        1 => (0.016, 3_000.0, 0.75, 0.0),  // brick
+        2 => (0.018, 900.0, 0.60, 0.25),   // wood
+        3 => (0.010, 5_000.0, 0.80, 0.0),  // metal
+        4 => (0.022, 6_500.0, 0.75, 0.0),  // glass
+        5 => (0.020, 1_200.0, 0.40, 0.15), // foliage
+        6 => (0.014, 3_800.0, 0.80, 0.0),  // asphalt / stone
+        7 => (0.025, 500.0, 0.45, 0.35),   // dirt
+        _ => (0.014, 3_500.0, 0.80, 0.0),  // concrete
+    };
+    let mut out = Vec::new();
+    let (mut high, mut low, mut body) = (OnePole::new(centre * 1.5), OnePole::new(centre * 0.5), OnePole::new(250.0));
+    for (i, x) in span(&mut out, seconds).iter_mut().enumerate() {
+        let t = i as f32 / FS;
+        let env = (t / 0.0004).min(1.0) * (-t / (seconds * 0.25)).exp() * (1.0 - t / seconds);
+        let noise = rng.noise();
+        *x = env * (level * (high.low(noise) - low.low(noise)) + 4.0 * thud * body.low(noise));
+    }
+    if material == 4 {
+        // Sparse shards ringing after the crack.
+        for _ in 0..4 {
+            let at = (rng.unit() * 0.045 * FS) as usize;
+            let hz = 4_000.0 + 4_000.0 * rng.unit();
+            let ping = 720;
+            if out.len() < at + ping {
+                out.resize(at + ping, 0.0);
+            }
+            for (i, x) in out[at..at + ping].iter_mut().enumerate() {
+                let t = i as f32 / FS;
+                *x += 0.12 * (-t / 0.003).exp() * (std::f32::consts::TAU * hz * t).sin();
+            }
+        }
+    }
+    // Soft surfaces swallow the top end.
+    if matches!(material, 2 | 5 | 7) {
+        lowpass(&mut out, 1_800.0);
+    }
+    if ricochet {
+        let metal = material == 3;
+        let start = if metal { 3_600.0 + 1_900.0 * rng.unit() } else { 2_400.0 + 1_600.0 * rng.unit() };
+        let end = 900.0 + 900.0 * rng.unit();
+        let length = 0.12 + 0.16 * rng.unit();
+        let flutter = 25.0 + 20.0 * rng.unit();
+        let (amp, grit) = if metal { (0.22, 0.0) } else { (0.14, 0.45) };
+        let len = (length * FS) as usize;
+        let at = (0.004 * FS) as usize;
+        if out.len() < at + len {
+            out.resize(at + len, 0.0);
+        }
+        let mut rough = OnePole::new(900.0);
+        let mut phase = 0.0_f32;
+        for (i, x) in out[at..at + len].iter_mut().enumerate() {
+            let t = i as f32 / FS;
+            let u = i as f32 / len as f32;
+            let wobble = (std::f32::consts::TAU * flutter * t).sin();
+            let hz = start * (end / start).powf(u) * (1.0 + 0.025 * wobble);
+            phase = (phase + std::f32::consts::TAU * hz / FS) % std::f32::consts::TAU;
+            let env = (t / 0.003).min(1.0) * (-3.5 * u).exp() * (1.0 - u);
+            // Stone and concrete roughen the tone with slow noise.
+            let tone = phase.sin() * (1.0 + grit * 4.0 * rough.low(rng.noise()));
+            let shimmer = if metal { 0.3 * (2.0 * phase).sin() } else { 0.0 };
+            *x += amp * env * (tone + shimmer);
+        }
     }
     out
 }

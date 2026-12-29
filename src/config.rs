@@ -61,6 +61,7 @@ params! {
     VehicleAcoustics => "vehicle_acoustics", 1.0, 0.0, 1.0;
     MechanicalAction => "mechanical_action", 0.8, 0.0, 2.0;
     SlowMoPitch => "slow_mo_pitch", 1.0, 0.0, 1.0;
+    Impacts => "impacts", 1.0, 0.0, 2.0;
 }
 
 fn spec(name: &str) -> Option<&'static (Param, &'static str, f32, f32, f32)> {

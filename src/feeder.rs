@@ -13,7 +13,7 @@ use pengvin_mod::audio::Audio;
 use crate::acoustics::EnvironmentProfile;
 use crate::assets::Pack;
 use crate::config::BgsConfig;
-use crate::dsp::{BulletEvent, DspEngine, Listener, ShotEvent};
+use crate::dsp::{BulletEvent, DspEngine, ImpactEvent, Listener, ShotEvent};
 use crate::ducking;
 
 pub const CHUNK_FRAMES: usize = 256;
@@ -29,6 +29,7 @@ pub enum AudioCmd {
         env: EnvironmentProfile,
     },
     Bullet { config: BgsConfig, bullet: BulletEvent, listener: Listener },
+    Impact { config: BgsConfig, impact: ImpactEvent, listener: Listener },
     SetMaster { config: BgsConfig },
     /// Drops pending audio, including what the stream already queued.
     Reset,
@@ -101,6 +102,9 @@ fn step(
             }
             AudioCmd::Bullet { config, bullet, listener } => {
                 engine.trigger_bullet(&config, &bullet, &listener);
+            }
+            AudioCmd::Impact { config, impact, listener } => {
+                engine.trigger_impact(&config, &impact, &listener);
             }
             AudioCmd::SetMaster { config } => engine.set_master(&config),
             AudioCmd::Reset => {
