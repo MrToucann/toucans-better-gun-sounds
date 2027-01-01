@@ -1,8 +1,44 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 48 48">
-  <rect width="48" height="48" rx="9" fill="#171a21"/>
-  <path d="M6 24l7-3-4-7 8 4 1-8 4 9v10l-4 9-1-8-8 4 4-7z" fill="#ff9f1c"/>
-  <circle cx="18" cy="24" r="4" fill="#ffe66d"/>
-  <g fill="none" stroke="#f4f4f8" stroke-width="3" stroke-linecap="round">
-    <path d="M26 20v8M31 14v20M36 18v12M41 22v4"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <defs>
+    <linearGradient id="night" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0d0a1a"/>
+      <stop offset="1" stop-color="#1c1033"/>
+    </linearGradient>
+    <linearGradient id="beak" x1="0" y1="0" x2="1" y2="0.6">
+      <stop offset="0" stop-color="#ffd23f"/>
+      <stop offset="0.5" stop-color="#ff8a2a"/>
+      <stop offset="1" stop-color="#ff3d8b"/>
+    </linearGradient>
+    <radialGradient id="flash" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#fff8c4"/>
+      <stop offset="0.45" stop-color="#ffb627"/>
+      <stop offset="1" stop-color="#ff4d29" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="256" height="256" rx="56" fill="url(#night)"/>
+  <!-- subtle tactical reticle corner ticks -->
+  <path d="M28 54V40a12 12 0 0 1 12-12h14M202 28h14a12 12 0 0 1 12 12v14M228 202v14a12 12 0 0 1-12 12h-14M54 228H40a12 12 0 0 1-12-12v-14"
+        fill="none" stroke="#ff8a2a" stroke-width="5" stroke-linecap="round" opacity="0.45"/>
+  <!-- gunshot acoustic shockwaves radiating from beak -->
+  <g fill="none" stroke-linecap="round">
+    <path d="M196 92a46 46 0 0 1 0 64" stroke="#ffd23f" stroke-width="7"/>
+    <path d="M214 74a72 72 0 0 1 0 100" stroke="#2ef2e8" stroke-width="6.5" opacity="0.9"/>
+    <path d="M231 58a96 96 0 0 1 0 132" stroke="#ff3d8b" stroke-width="5.5" opacity="0.7"/>
   </g>
+  <!-- muzzle flash glow behind beak tip -->
+  <circle cx="192" cy="124" r="34" fill="url(#flash)"/>
+  <path d="M180 124l12-5-6-12 13 7 4-14 5 14 14-6-8 12 13 4-13 5 8 12-14-6-5 14-4-14-13 7 6-12z"
+        fill="#ffe66d" opacity="0.92"/>
+  <!-- toucan body and head (matching Toucan HUD motif) -->
+  <path d="M36 218C34 172 38 128 48 102C58 72 80 58 104 60C124 62 136 76 138 96L128 140C138 164 140 190 134 218Z"
+        fill="#1d2450" stroke="#4a4f8c" stroke-width="3" stroke-linejoin="round"/>
+  <!-- throat -->
+  <path d="M130 112C110 114 92 108 80 116C68 138 76 170 100 182C114 188 128 184 135 176C134 162 131 152 127 141Z" fill="#ffffff"/>
+  <!-- beak -->
+  <path d="M120 76C150 66 178 76 190 100C196 114 196 132 188 146C180 130 166 126 146 126C134 126 124 128 120 124C128 110 128 92 120 76Z" fill="url(#beak)"/>
+  <path d="M126 105C150 100 176 104 192 118" fill="none" stroke="#1c1033" stroke-width="3.5" stroke-linecap="round" opacity="0.55"/>
+  <!-- eye -->
+  <circle cx="99" cy="92" r="14" fill="#2ef2e8"/>
+  <circle cx="101" cy="92" r="6.5" fill="#0d0a1a"/>
+  <circle cx="103.5" cy="89.5" r="2.2" fill="#ffffff"/>
 </svg>
